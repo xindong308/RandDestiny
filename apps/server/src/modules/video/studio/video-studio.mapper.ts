@@ -1,0 +1,147 @@
+/**
+ * @file 视频工作室映射
+ * @description 映射任务、成片与评分，区分定向优化记录和 Bot 原始建议，不向客户端暴露内部审核摘要值。
+ */
+import {
+  ScorecardSchema,
+  VideoClipGuideMode,
+  VideoClipSplitMode,
+  type VideoGeneration,
+  type VideoRating,
+  type VideoRender,
+} from '@knowframe/shared'
+import { API_PREFIX } from '@configs/app.constants'
+import type { VideoGenerationEntity } from '../entities/video-generation.entity'
+import type { VideoRatingEntity } from '../entities/video-rating.entity'
+import type { VideoRenderEntity } from '../entities/video-render.entity'
+import { toBotReview } from '../review/video-review.jobs'
+import { isProductViewsConfirmed } from '../views/product-view.jobs'
+
+export interface GenerationRuntime {
+  running: boolean
+  interrupted: boolean
+  /** 当前脚本校验的队列任务仍在排队或执行 */
+  scriptReviewRunning: boolean
+}
+
+export interface RenderRatingStats {
+  ratingCount: number
+  lastRatedAt: Date | null
+}
+
+export const EMPTY_RATING_STATS: RenderRatingStats = { ratingCount: 0, lastRatedAt: null }
+
+export function generationImageUrl(id: string): string {
+  return `/${API_PREFIX}/video-generations/${id}/image`
+}
+
+export function renderMediaUrl(id: string): string {
+  return `/${API_PREFIX}/video-renders/${id}/media`
+}
+
+export function toVideoGenerationView(
+  entity: VideoGenerationEntity,
+  runtime: GenerationRuntime,
+): VideoGeneration {
+  return {
+    id: entity.id,
+    clipAudio: entity.clipAudio ?? false,
+    captionsEnabled: entity.captionsEnabled ?? true,
+    clipResolution: entity.clipResolution ?? null,
+    clipModel: entity.clipModel ?? null,
+    clipSplitMode: entity.clipSplitMode ?? VideoClipSplitMode.PER_SHOT,
+    clipGuideMode: entity.clipGuideMode ?? VideoClipGuideMode.REFERENCE,
+    status: entity.status,
+    failedStage: entity.failedStage,
+    error: entity.error,
+    inputText: entity.inputText,
+    userScript: entity.userScript ?? null,
+    imageUrl: entity.imageKey ? generationImageUrl(entity.id) : null,
+    durationSec: entity.durationSec,
+    aspectRatio: entity.aspectRatio,
+    outputLanguage: entity.outputLanguage,
+    visualStyle: entity.visualStyle ?? null,
+    drama: entity.dramaOptions ?? null,
+    characters: entity.characters ?? [],
+    title: entity.title,
+    imageDescription: entity.imageDescription,
+    script: entity.script,
+    shots: entity.shots,
+    edit: entity.edit ?? null,
+    videoPrompt: entity.videoPrompt,
+    negativePrompt: entity.negativePrompt,
+    scriptEngine: entity.scriptEngine,
+    renderEngine: entity.renderEngine,
+    publishCopy: entity.publishCopy,
+    hashtags: entity.hashtags,
+    creativeBasis: entity.creativeBasis,
+    revisedTarget: entity.scriptReviewScorecard?.revisedTarget,
+    scriptReview: toBotReview(
+      {
+        status: entity.scriptReviewStatus,
+        scorecard:
+          entity.scriptReviewScorecard?.productionHash ||
+          entity.scriptReviewScorecard?.revisedTarget
+            ? ScorecardSchema.parse(entity.scriptReviewScorecard)
+            : entity.scriptReviewScorecard,
+        error: entity.scriptReviewError,
+        updatedAt: entity.scriptReviewUpdatedAt,
+      },
+      runtime.scriptReviewRunning,
+    ),
+    renderId: entity.renderId,
+    videoUrl: entity.renderId ? renderMediaUrl(entity.renderId) : null,
+    attempt: entity.attempt,
+    autoRevisionCount: entity.autoRevisionCount,
+    productViewsConfirmed: isProductViewsConfirmed(
+      entity.characters,
+      entity.productViewIds,
+      entity.productViewsConfirmedIds,
+    ),
+    running: runtime.running,
+    interrupted: runtime.interrupted,
+    createdAt: entity.createdAt.toISOString(),
+    updatedAt: entity.updatedAt.toISOString(),
+  }
+}
+
+export function toVideoRenderView(
+  entity: VideoRenderEntity,
+  stats: RenderRatingStats,
+): VideoRender {
+  return {
+    id: entity.id,
+    source: entity.source,
+    generationId: entity.generationId,
+    title: entity.title,
+    topic: entity.topic,
+    contentType: entity.contentType,
+    bytes: entity.bytes,
+    width: entity.width,
+    height: entity.height,
+    renderEngine: entity.renderEngine,
+    mediaUrl: renderMediaUrl(entity.id),
+    ratingCount: stats.ratingCount,
+    lastRatedAt: stats.lastRatedAt ? stats.lastRatedAt.toISOString() : null,
+    createdAt: entity.createdAt.toISOString(),
+  }
+}
+
+export function toVideoRatingView(entity: VideoRatingEntity): VideoRating {
+  return {
+    id: entity.id,
+    renderId: entity.renderId,
+    raterId: entity.raterId,
+    scores: {
+      hook: entity.scoreHook,
+      script: entity.scoreScript,
+      visual: entity.scoreVisual,
+      audio: entity.scoreAudio,
+      pacing: entity.scorePacing,
+    },
+    tags: entity.tags,
+    comment: entity.comment,
+    createdAt: entity.createdAt.toISOString(),
+    updatedAt: entity.updatedAt.toISOString(),
+  }
+}

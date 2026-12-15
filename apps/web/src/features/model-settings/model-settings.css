@@ -1,0 +1,267 @@
+/* 模型设置页：深色概览横幅与编号分区的引擎选择、自定义大模型接口、镜头模型目录。 */
+.model-settings {
+  --ms-ink: #152238;
+  --ms-blue: #255ee8;
+  --ms-line: #e3e8f0;
+  --ms-muted: #5c6c83;
+  --ms-accent: #b4551f;
+  max-width: 1120px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.model-hero {
+  position: relative;
+  overflow: hidden;
+  padding: 26px 28px 24px;
+  border-radius: 16px;
+  color: #eaf1ff;
+  background:
+    radial-gradient(120% 200% at 100% 0%, rgba(88, 148, 255, 0.32), transparent 44%),
+    radial-gradient(90% 160% at 0% 100%, rgba(37, 94, 232, 0.24), transparent 48%),
+    linear-gradient(135deg, #0d1a30 0%, #12264e 56%, #0e1d3a 100%);
+  box-shadow: 0 20px 42px -26px rgba(11, 26, 51, 0.6);
+}
+.model-hero::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: 0.32;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.2) 1px, transparent 1px);
+  background-size: 20px 20px;
+  -webkit-mask-image: linear-gradient(120deg, transparent 6%, #000 52%);
+  mask-image: linear-gradient(120deg, transparent 6%, #000 52%);
+}
+.model-hero-head {
+  position: relative;
+  z-index: 1;
+}
+.model-hero-kicker {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-family: ui-monospace, 'SFMono-Regular', 'JetBrains Mono', Consolas, monospace;
+  font-size: 11px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: #9dbaff;
+  margin-bottom: 10px;
+}
+.model-hero-kicker::before {
+  content: '';
+  width: 22px;
+  height: 2px;
+  border-radius: 1px;
+  background: #6ea0ff;
+}
+.model-hero-title {
+  font-size: 26px;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  font-weight: 700;
+  color: #ffffff;
+}
+.model-hero-desc {
+  margin-top: 6px;
+  max-width: 68ch;
+  font-size: 13px;
+  line-height: 1.65;
+  color: #b9c9e6;
+}
+.model-hero-stats {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+  margin-top: 22px;
+}
+.model-hero-stat {
+  min-width: 0;
+  padding: 13px 14px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.06);
+  backdrop-filter: blur(4px);
+}
+.model-hero-stat-label {
+  font-size: 11px;
+  letter-spacing: 0.02em;
+  color: #93a9d4;
+  margin-bottom: 4px;
+}
+.model-hero-stat-value {
+  font-size: 15px;
+  font-weight: 600;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.model-section {
+  border: 1px solid var(--ms-line);
+  border-radius: 14px;
+  background: #ffffff;
+  box-shadow: 0 6px 20px -18px rgba(22, 48, 90, 0.25);
+  overflow: hidden;
+}
+.model-section-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--ms-line);
+  background: linear-gradient(180deg, #fbfcfe, #f7f9fc);
+}
+.model-section-no {
+  font-family: ui-monospace, 'SFMono-Regular', 'JetBrains Mono', Consolas, monospace;
+  font-size: 12px;
+  font-weight: 600;
+  color: #ffffff;
+  background: var(--ms-blue);
+  border-radius: 6px;
+  padding: 2px 7px;
+  letter-spacing: 0.02em;
+}
+.model-section-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--ms-ink);
+}
+.model-section-side {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.model-section-body {
+  padding: 18px;
+}
+
+.model-default-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 14px 16px;
+  border: 1px solid var(--ms-line);
+  border-radius: 11px;
+  background: #fbfcfe;
+}
+.model-engine-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 14px;
+  margin-top: 14px;
+}
+.model-engine-tile {
+  padding: 14px 16px;
+  border: 1px solid var(--ms-line);
+  border-radius: 11px;
+  background: #ffffff;
+  transition:
+    border-color 0.15s ease,
+    box-shadow 0.15s ease;
+}
+.model-engine-tile:hover {
+  border-color: #b9cdf5;
+  box-shadow: 0 8px 22px -20px rgba(37, 94, 232, 0.45);
+}
+.model-tile-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.model-tile-label {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ms-ink);
+}
+.model-select {
+  width: 100%;
+}
+.model-field {
+  margin-top: 14px;
+}
+.model-field:first-child {
+  margin-top: 0;
+}
+.model-field-label {
+  display: block;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ms-ink);
+  margin-bottom: 4px;
+}
+.model-field-extra {
+  display: block;
+  font-size: 12px;
+  color: var(--ms-muted);
+  margin-top: 4px;
+}
+.model-hint {
+  display: block;
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--ms-muted);
+  margin-top: 6px;
+}
+.model-current {
+  margin-top: 8px;
+}
+.model-custom-inline {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px dashed #c8d6f0;
+  border-radius: 9px;
+  background: #f6f9ff;
+}
+.model-custom-inline .ant-btn {
+  align-self: flex-start;
+}
+
+.model-save-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 14px 18px;
+  border: 1px solid #e3e8f0;
+  border-radius: 12px;
+  background: #ffffff;
+  box-shadow: 0 -6px 20px rgba(22, 48, 90, 0.04);
+}
+
+@media (max-width: 760px) {
+  .model-hero-stats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .model-hero {
+    padding: 22px 18px;
+  }
+  .model-hero-title {
+    font-size: 22px;
+  }
+}
+@media (max-width: 520px) {
+  .model-engine-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .model-default-row {
+    flex-direction: column;
+    gap: 8px;
+  }
+  .model-section-body {
+    padding: 14px;
+  }
+}

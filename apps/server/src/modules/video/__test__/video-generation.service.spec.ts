@@ -1,0 +1,740 @@
+/**
+ * @file 视频生成任务服务测试
+ * @description 验证脚本、定向优化、素材提交与并发保护。只有当前版本已审核才可投递镜头，定向优化和独立剪辑不生成视频。
+ */
+import { Logger } from '@nestjs/common'
+import { EventEmitter2 } from '@nestjs/event-emitter'
+import {
+  ErrorCode,
+  type ProductionReviewRequest,
+  DramaGenreId,
+  DramaMood,
+  DramaNarrativePerson,
+  DramaPace,
+  DramaEndingCtaId,
+  VideoGenerationStatus,
+} from '@knowframe/shared'
+import { JobName } from '@enums/queue.enum'
+import { MockAgentAdapter } from '@integrations/agent/adapters/mock.adapter'
+import { MockReviewerAdapter } from '@integrations/reviewer/adapters/mock.adapter'
+import { MockStorageAdapter } from '@integrations/storage/adapters/mock.adapter'
+import type { VideoGenerationEntity } from '../entities/video-generation.entity'
+import type { ScriptReviewJobData } from '../review/video-review.jobs'
+import { MockClipComposer } from '../compose/mock-clip-composer'
+import { ModelRuntimeConfig } from '../settings/model-runtime-config.service'
+import type { ModelSettingsRecord } from '../settings/model-settings.repository'
+import { VideoGenerationService } from '../studio/video-generation.service'
+import { VideoScriptReviewService } from '../studio/video-script-review.service'
+import { FakeQueue, fakeConfig, InMemoryRepository, PNG_BYTES } from './video-studio.fakes'
+
+const input = {
+  inputText: '校园悬疑短剧',
+  durationSec: 60,
+  aspectRatio: '9:16' as const,
+  placement: 'douyin-feed' as const,
+  market: 'cn' as const,
+  outputLanguage: 'zh-CN' as const,
+  clipAudio: false,
+  captionsEnabled: true,
+}
+
+const CONFIRMED_VIEWS = { 林小满: '11111111-1111-4111-8111-111111111111' }
+
+const scripted: Partial<VideoGenerationEntity> = {
+  ...input,
+  characters: [{ name: '林小满', persona: '高二插班生', imageUrl: null }],
+  status: VideoGenerationStatus.SCRIPTED,
+  failedStage: null,
+  error: null,
+  imageKey: null,
+  imageContentType: null,
+  title: '标题',
+  imageDescription: '',
+  script: '脚本',
+  shots: [{ startSec: 0, endSec: 10, visual: 'v', caption: 'c' }],
+  videoPrompt: 'prompt',
+  negativePrompt: '',
+  publishCopy: '旧文案',
+  hashtags: ['#old'],
+  creativeBasis: null,
+  scriptEngine: 'mock',
+  renderEngine: null,
+  renderId: null,
+  attempt: 1,
+  autoRevisionCount: 0,
+  scriptReviewStatus: null,
+  scriptReviewScorecard: null,
+  scriptReviewError: null,
+  scriptReviewAttempt: 0,
+  scriptReviewUpdatedAt: null,
+  productViewIds: CONFIRMED_VIEWS,
+  productViewsConfirmedIds: CONFIRMED_VIEWS,
+  productViewsConfirmedAt: new Date('2025-01-01T00:00:00Z'),
+  productViewRound: 1,
+}
+
+describe('VideoGenerationService', () => {
+  let repository: InMemoryRepository<VideoGenerationEntity>
+  let queue: FakeQueue
+  let reviewQueue: FakeQueue
+  let clipQueue: FakeQueue
+  let storage: MockStorageAdapter
+  let service: VideoGenerationService
+  let scriptReview: VideoScriptReviewService
+  let clips: { engineInfo: jest.Mock; validateRender: jest.Mock; editSources: jest.Mock }
+  let referenceImages: { hasFirstFrame: jest.Mock; loadForRender: jest.Mock }
+  let modelSettings: ModelRuntimeConfig
+
+  /** 用户保存过的设置：脚本用 agy、其余跟随全局默认 codex，目录里只有一个自定义模型 */
+  const SAVED_SETTINGS: ModelSettingsRecord = {
+    settings: {
+      defaultEngine: 'codex',
+      engines: { 'video-script': 'agy', 'video-analysis': null, 'product-views': null },
+      customModels: { 'video-script': null, 'video-analysis': null },
+      clipModels: [{ id: 'wan-fast', label: '万相快速版', resolutions: ['720P', '1080P'] }],
+    },
+    apiKey: null,
+    version: 1,
+    updatedAt: new Date('2026-01-01T00:00:00.000Z'),
+  }
+
+  beforeEach(() => {
+    clips = {
+      engineInfo: jest.fn(async () => null),
+      validateRender: jest.fn(),
+      editSources: jest.fn(),
+    }
+    referenceImages = {
+      hasFirstFrame: jest.fn(async () => true),
+      loadForRender: jest.fn(async () => ({ references: [] })),
+    }
+    modelSettings = new ModelRuntimeConfig(
+      { load: async () => SAVED_SETTINGS } as never,
+      fakeConfig({ MASTRA_ENGINE: 'agy', COMFYUI_VIDEO_RESOLUTION: '720P' }),
+    )
+    jest.spyOn(Logger.prototype, 'log').mockImplementation()
+    repository = new InMemoryRepository<VideoGenerationEntity>()
+    queue = new FakeQueue()
+    reviewQueue = new FakeQueue()
+    clipQueue = new FakeQueue()
+    storage = new MockStorageAdapter()
+    scriptReview = new VideoScriptReviewService(
+      repository as never,
+      reviewQueue as never,
+      new MockReviewerAdapter(),
+      fakeConfig({ VIDEO_SCRIPT_AUTO_REVISE_ENABLED: false }),
+      queue as never,
+      new EventEmitter2(),
+      referenceImages as never,
+      { describe: jest.fn(async () => '设定图可见耳机正面和背面') } as never,
+    )
+    service = new VideoGenerationService(
+      repository as never,
+      queue as never,
+      storage,
+      new MockAgentAdapter(),
+      new MockClipComposer(),
+      scriptReview,
+      clipQueue as never,
+      clips as never,
+      referenceImages as never,
+      modelSettings,
+    )
+  })
+
+  afterEach(() => jest.restoreAllMocks())
+
+  async function finishReview(): Promise<void> {
+    const job = reviewQueue.jobs.at(-1)!
+    await scriptReview.run(job.data as ScriptReviewJobData, job.opts.jobId)
+  }
+
+  async function reviewDraft(
+    row: VideoGenerationEntity,
+    edits: Omit<ProductionReviewRequest, 'attempt'> = {},
+  ): Promise<void> {
+    await service.reviewProduction(row.id, { attempt: row.attempt, ...edits })
+    await finishReview()
+  }
+
+  it('只有文案时创建任务，推进到 scripting 后投递 attempt=1 的脚本任务', async () => {
+    const generation = await service.create(input)
+
+    expect(generation).toMatchObject({
+      status: VideoGenerationStatus.SCRIPTING,
+      attempt: 1,
+      running: true,
+      interrupted: false,
+      imageUrl: null,
+      inputText: '校园悬疑短剧',
+      scriptReview: { status: 'pending', scorecard: null, running: false, updatedAt: null },
+    })
+    expect(queue.add).toHaveBeenCalledWith(
+      JobName.STUDIO_SCRIPT,
+      { generationId: generation.id, attempt: 1 },
+      expect.objectContaining({ jobId: `${generation.id}-script-1`, attempts: 1 }),
+    )
+  })
+
+  it('创建时发布文案与创作依据初始为空', async () => {
+    const generation = await service.create(input)
+    expect(generation).toMatchObject({
+      publishCopy: null,
+      hashtags: [],
+      creativeBasis: null,
+    })
+  })
+
+  it('创建时保存画面风格，未填写时为 null', async () => {
+    const styled = await service.create({
+      ...input,
+      visualStyle: '电影感',
+    })
+    expect(styled).toMatchObject({ visualStyle: '电影感' })
+    expect(repository.rows.get(styled.id)).toMatchObject({ visualStyle: '电影感' })
+    expect(await service.create(input)).toMatchObject({ visualStyle: null })
+  })
+  it('用户自备剧本时保存剧本原文并在不带题材的情况下创建', async () => {
+    const generation = await service.create({
+      ...input,
+      inputText: undefined,
+      userScript: '  第一场 咖啡店 日\n林小满：你还在等我？  ',
+    })
+    expect(generation.userScript).toBe('第一场 咖啡店 日\n林小满：你还在等我？')
+    expect(generation.drama).toBeNull()
+  })
+  it('选了短剧题材时按题材默认值补全并保存短剧配置，用户填写的选项保留', async () => {
+    const generation = await service.create({
+      ...input,
+      genreId: DramaGenreId.SUSPENSE_TWIST,
+      coreConflict: '  每晚消失一个同学 ',
+      ctaId: DramaEndingCtaId.COMMENT,
+    })
+    expect(generation.drama).toEqual({
+      genreId: DramaGenreId.SUSPENSE_TWIST,
+      mood: DramaMood.SUSPENSE,
+      narrativePerson: DramaNarrativePerson.THIRD,
+      pace: DramaPace.MODERATE,
+      coreConflict: '每晚消失一个同学',
+      ctaId: DramaEndingCtaId.COMMENT,
+    })
+    expect(repository.rows.get(generation.id)?.dramaOptions).toEqual(generation.drama)
+  })
+
+  it('自由创作不保存短剧配置', async () => {
+    const generation = await service.create(input)
+    expect(generation).toMatchObject({ drama: null })
+    expect(repository.rows.get(generation.id)?.dramaOptions).toBeNull()
+  })
+
+  it('修改发布文案与 Hashtag：只改提交的字段，不改变 attempt 也不投递任务', async () => {
+    const row = repository.seed(scripted)
+    const updated = await service.updatePublishCopy(row.id, { publishCopy: '  新文案 ' })
+    expect(updated).toMatchObject({ publishCopy: '新文案', hashtags: ['#old'], attempt: 1 })
+    const cleared = await service.updatePublishCopy(row.id, { publishCopy: '', hashtags: ['#a'] })
+    expect(cleared).toMatchObject({ publishCopy: null, hashtags: ['#a'] })
+    expect(queue.add).not.toHaveBeenCalled()
+    expect(reviewQueue.add).not.toHaveBeenCalled()
+  })
+
+  it('修改发布文案：没有脚本、正在写新脚本或被并发提交时返回 INVALID_STATE', async () => {
+    const conflict = { errorCode: ErrorCode.INVALID_STATE }
+    const empty = repository.seed({ ...scripted, script: null })
+    await expect(service.updatePublishCopy(empty.id, { publishCopy: 'x' })).rejects.toMatchObject(
+      conflict,
+    )
+
+    const writing = repository.seed({ ...scripted, status: VideoGenerationStatus.SCRIPTING })
+    queue.states.set(`${writing.id}-script-1`, 'active')
+    await expect(service.updatePublishCopy(writing.id, { publishCopy: 'x' })).rejects.toMatchObject(
+      conflict,
+    )
+
+    const row = repository.seed(scripted)
+    jest.spyOn(repository, 'update').mockResolvedValueOnce({ affected: 0 })
+    await expect(service.updatePublishCopy(row.id, { publishCopy: 'x' })).rejects.toMatchObject(
+      conflict,
+    )
+    expect(repository.rows.get(row.id)?.publishCopy).toBe('旧文案')
+  })
+
+  it('上传参考图片时按签名识别类型并存储到生成任务目录', async () => {
+    const generation = await service.create(
+      { ...input, inputText: undefined },
+      { buffer: PNG_BYTES, size: PNG_BYTES.length },
+    )
+    const key = `video-studio/generations/${generation.id}/input.png`
+    expect(await storage.get(key)).toEqual(PNG_BYTES)
+    expect(generation.imageUrl).toBe(`/api/v1/video-generations/${generation.id}/image`)
+    expect(await service.getImage(generation.id)).toEqual({
+      key,
+      contentType: 'image/png',
+      size: PNG_BYTES.length,
+    })
+  })
+
+  it('文案和图片都没有、图片格式不支持或超过上限时返回 VALIDATION_FAILED', async () => {
+    const failed = { errorCode: ErrorCode.VALIDATION_FAILED }
+    await expect(service.create({ ...input, inputText: undefined })).rejects.toMatchObject(failed)
+    await expect(
+      service.create(input, { buffer: Buffer.from('not an image'), size: 12 }),
+    ).rejects.toMatchObject(failed)
+    await expect(
+      service.create(input, { buffer: PNG_BYTES, size: 5 * 1024 * 1024 }),
+    ).rejects.toMatchObject(failed)
+    expect(repository.rows.size).toBe(0)
+    expect(queue.add).not.toHaveBeenCalled()
+  })
+
+  it('脚本任务仍在队列中时重新生成返回 INVALID_STATE', async () => {
+    const generation = await service.create(input)
+    await expect(service.regenerateScript(generation.id, {})).rejects.toMatchObject({
+      errorCode: ErrorCode.INVALID_STATE,
+      status: 409,
+    })
+    expect(queue.add).toHaveBeenCalledTimes(1)
+  })
+
+  it('队列中已没有对应任务时视为中断，允许带修改意见重新提交', async () => {
+    const generation = await service.create(input)
+    queue.states.delete(`${generation.id}-script-1`)
+
+    expect(await service.get(generation.id)).toMatchObject({ running: false, interrupted: true })
+    const resubmitted = await service.regenerateScript(generation.id, { revisionNote: '更快' })
+
+    expect(resubmitted).toMatchObject({ attempt: 2, running: true })
+    expect(queue.add).toHaveBeenLastCalledWith(
+      JobName.STUDIO_SCRIPT,
+      { generationId: generation.id, attempt: 2, revisionNote: '更快' },
+      expect.objectContaining({ jobId: `${generation.id}-script-2` }),
+    )
+  })
+
+  it('读取后被其他请求抢先提交（attempt 已变化）时返回 INVALID_STATE 且不投递', async () => {
+    const row = repository.seed(scripted)
+    jest.spyOn(repository, 'update').mockResolvedValueOnce({ affected: 0 })
+    await expect(service.regenerateScript(row.id, {})).rejects.toMatchObject({
+      errorCode: ErrorCode.INVALID_STATE,
+    })
+    expect(queue.add).not.toHaveBeenCalled()
+  })
+
+  it('还没有脚本时提交渲染返回 INVALID_STATE', async () => {
+    const row = repository.seed({ ...scripted, status: VideoGenerationStatus.FAILED, script: null })
+    await expect(service.render(row.id, {})).rejects.toMatchObject({
+      errorCode: ErrorCode.INVALID_STATE,
+    })
+  })
+
+  it('角色设定图未确认或确认后又改动选用时提交渲染返回 PRODUCT_VIEWS_NOT_CONFIRMED', async () => {
+    const unconfirmed = repository.seed({ ...scripted, productViewsConfirmedIds: null })
+    await expect(service.render(unconfirmed.id, {})).rejects.toMatchObject({
+      errorCode: ErrorCode.PRODUCT_VIEWS_NOT_CONFIRMED,
+    })
+    const changed = repository.seed({
+      ...scripted,
+      productViewIds: { 林小满: '44444444-4444-4444-8444-444444444444' },
+    })
+    await expect(service.render(changed.id, {})).rejects.toMatchObject({
+      errorCode: ErrorCode.PRODUCT_VIEWS_NOT_CONFIRMED,
+    })
+    expect(queue.add).not.toHaveBeenCalled()
+  })
+
+  it('定向优化只投递脚本任务，旧版本、旧审核与越界分镜不能覆盖当前草稿', async () => {
+    const row = repository.seed(scripted)
+    await reviewDraft(row)
+    const input = {
+      target: 'camera' as const,
+      attempt: row.attempt,
+      reviewedAt: row.scriptReviewScorecard!.reviewedAt,
+      revisionNote: '只做缓慢推近',
+      shotNumbers: [1],
+    }
+    await expect(service.revise(row.id, { ...input, attempt: 1 })).rejects.toThrow('脚本已更新')
+    await expect(
+      service.revise(row.id, { ...input, reviewedAt: '2025-01-01T00:00:00Z' }),
+    ).rejects.toThrow('审核意见')
+    await expect(service.revise(row.id, { ...input, shotNumbers: [2] })).rejects.toThrow('分镜')
+    expect(queue.jobs).toHaveLength(0)
+    const task = await service.revise(row.id, input)
+    expect(task).toMatchObject({
+      attempt: 3,
+      running: true,
+      status: 'scripting',
+      productionReviewCurrent: false,
+    })
+    expect(queue.add).toHaveBeenCalledWith(
+      JobName.STUDIO_SCRIPT,
+      {
+        generationId: row.id,
+        attempt: 3,
+        revision: input,
+      },
+      expect.objectContaining({ jobId: `${row.id}-script-3`, attempts: 1 }),
+    )
+    await expect(service.revise(row.id, input)).rejects.toThrow('正在进行中')
+    expect(queue.jobs).toHaveLength(1)
+    expect(clipQueue.jobs).toHaveLength(0)
+  })
+
+  it('可沿用上次审核意见继续优化其他项，只有复审后才恢复生成资格', async () => {
+    const row = repository.seed(scripted)
+    await reviewDraft(row)
+    const review = row.scriptReviewScorecard!
+    row.scriptReviewScorecard = { ...review, revisedTarget: 'camera' }
+    const updated = await service.get(row.id)
+    expect(updated).toMatchObject({ productionReviewCurrent: false, revisedTarget: 'camera' })
+    expect(updated.scriptReview.scorecard).not.toHaveProperty('revisedTarget')
+    await expect(service.render(row.id, {})).rejects.toThrow('Bot 审核')
+    await service.revise(row.id, {
+      target: 'script',
+      attempt: row.attempt,
+      reviewedAt: review.reviewedAt,
+      revisionNote: '缩短结尾',
+      shotNumbers: [1],
+    })
+    expect(queue.jobs[0]?.data).toMatchObject({ revision: { target: 'script' } })
+    expect(clipQueue.jobs).toHaveLength(0)
+  })
+
+  it('生成前审核原子保存规整后的草稿和状态，审核完成后才可另外投递镜头任务', async () => {
+    const row = repository.seed(scripted)
+    const update = jest.spyOn(repository, 'update')
+    const pending = await service.reviewProduction(row.id, {
+      attempt: 1,
+      title: '  新标题 ',
+      shots: [{ startSec: 0, endSec: 3, visual: '特写', caption: '你好' }],
+    })
+    expect(update).toHaveBeenCalledTimes(1)
+    expect(update).toHaveBeenCalledWith(
+      { id: row.id, attempt: 1, scriptReviewAttempt: 0 },
+      expect.objectContaining({ title: '新标题', scriptReviewStatus: 'pending', attempt: 2 }),
+    )
+    expect(pending).toMatchObject({
+      status: VideoGenerationStatus.SCRIPTED,
+      scriptReview: { status: 'pending', running: true },
+      productionReviewCurrent: false,
+      attempt: 2,
+      title: '新标题',
+      shots: [{ startSec: 0, endSec: 60, visual: '特写', caption: '你好' }],
+    })
+    expect(reviewQueue.add).toHaveBeenCalledWith(
+      JobName.STUDIO_SCRIPT_REVIEW,
+      { generationId: row.id, reviewAttempt: 1, production: true },
+      expect.objectContaining({ jobId: `${row.id}-script-review-1`, attempts: 2 }),
+    )
+    await expect(service.render(row.id, {}, true)).rejects.toThrow('Bot 审核')
+    await expect(service.reviewProduction(row.id, { attempt: 2 })).rejects.toThrow('正在审核')
+    expect(clipQueue.jobs).toHaveLength(0)
+    await finishReview()
+    const reviewed = await service.get(row.id)
+    expect(reviewed.productionReviewCurrent).toBe(true)
+    expect(reviewed.scriptReview.scorecard).not.toHaveProperty('productionHash')
+    expect(clipQueue.jobs).toHaveLength(0)
+    const generation = await service.render(row.id, {})
+    expect(generation).toMatchObject({ status: VideoGenerationStatus.RENDERING, attempt: 3 })
+    expect(queue.add).not.toHaveBeenCalled()
+    expect(clipQueue.add).toHaveBeenCalledWith(
+      JobName.STUDIO_RENDER,
+      { generationId: row.id, attempt: 3 },
+      expect.objectContaining({ jobId: `${row.id}-render-3` }),
+    )
+  })
+
+  it('过期草稿与并发保存冲突不会覆盖当前脚本，也不投递审核任务', async () => {
+    const row = repository.seed(scripted)
+    await expect(service.reviewProduction(row.id, { attempt: 0, script: '过期' })).rejects.toThrow(
+      '草稿已更新',
+    )
+    jest.spyOn(repository, 'update').mockResolvedValueOnce({ affected: 0 })
+    await expect(service.reviewProduction(row.id, { attempt: 1, script: '并发' })).rejects.toThrow(
+      '草稿已更新',
+    )
+    expect(repository.rows.get(row.id)).toMatchObject({ script: '脚本', attempt: 1 })
+    expect(reviewQueue.jobs).toHaveLength(0)
+  })
+
+  it('脚本初审、失败的生成前审核均不能代替当前素材审核', async () => {
+    jest.spyOn(Logger.prototype, 'error').mockImplementation()
+    const row = repository.seed(scripted)
+    await service.requestScriptReview(row.id)
+    await finishReview()
+    expect((await service.get(row.id)).productionReviewCurrent).toBe(false)
+    await expect(service.render(row.id, {})).rejects.toThrow('Bot 审核')
+    await service.reviewProduction(row.id, { attempt: 1 })
+    await scriptReview.markFailed(
+      { generationId: row.id, reviewAttempt: 2, production: true },
+      new Error('超时'),
+    )
+    await expect(service.render(row.id, {}, true)).rejects.toThrow('Bot 审核')
+    expect(clipQueue.jobs).toHaveLength(0)
+  })
+
+  it('审核后修改剧本、运镜、引导图或设定图，旧接口与镜头接口都不能绕过复审', async () => {
+    const row = repository.seed(scripted)
+    await reviewDraft(row)
+    await expect(service.render(row.id, { script: '改稿' })).rejects.toThrow('Bot 审核')
+    await expect(
+      service.render(
+        row.id,
+        { shots: [{ startSec: 0, endSec: 10, visual: '环绕', caption: 'c' }] },
+        true,
+      ),
+    ).rejects.toThrow('Bot 审核')
+    await expect(service.render(row.id, { clipAudio: true })).rejects.toThrow('Bot 审核')
+    referenceImages.loadForRender.mockResolvedValue({ references: [{ sha256: 'a'.repeat(64) }] })
+    expect((await service.get(row.id)).productionReviewCurrent).toBe(false)
+    await expect(service.render(row.id, {}, true)).rejects.toThrow('Bot 审核')
+    referenceImages.loadForRender.mockResolvedValue({
+      references: [],
+      firstFrame: { sha256: 'b'.repeat(64) },
+    })
+    await expect(service.render(row.id, {})).rejects.toThrow('Bot 审核')
+    referenceImages.loadForRender.mockResolvedValue({ references: [] })
+    const newViews = { 林小满: '44444444-4444-4444-8444-444444444444' }
+    await repository.update(
+      { id: row.id },
+      { productViewIds: newViews, productViewsConfirmedIds: newViews },
+    )
+    await expect(service.render(row.id, {})).rejects.toThrow('Bot 审核')
+    expect(clipQueue.jobs).toHaveLength(0)
+    expect(reviewQueue.jobs).toHaveLength(1)
+    expect(row.script).toBe('脚本')
+  })
+
+  it('重新校验脚本：没有脚本、正在写新脚本或校验执行中时返回 INVALID_STATE', async () => {
+    const empty = repository.seed({ ...scripted, script: null })
+    await expect(service.requestScriptReview(empty.id)).rejects.toMatchObject({
+      errorCode: ErrorCode.INVALID_STATE,
+    })
+
+    const row = repository.seed(scripted)
+    const reviewed = await service.requestScriptReview(row.id)
+    expect(reviewed.scriptReview).toMatchObject({ status: 'pending', running: true })
+    await expect(service.requestScriptReview(row.id)).rejects.toMatchObject({
+      errorCode: ErrorCode.INVALID_STATE,
+    })
+
+    // 队列任务已不存在（中断）时允许重新提交，次数递增
+    reviewQueue.states.clear()
+    await service.requestScriptReview(row.id)
+    expect(reviewQueue.add).toHaveBeenLastCalledWith(
+      JobName.STUDIO_SCRIPT_REVIEW,
+      { generationId: row.id, reviewAttempt: 2 },
+      expect.objectContaining({ jobId: `${row.id}-script-review-2` }),
+    )
+
+    const writing = repository.seed({ ...scripted, status: VideoGenerationStatus.SCRIPTING })
+    queue.states.set(`${writing.id}-script-1`, 'active')
+    await expect(service.requestScriptReview(writing.id)).rejects.toMatchObject({
+      errorCode: ErrorCode.INVALID_STATE,
+    })
+  })
+
+  it('投递校验任务失败时把脚本校验标记为 failed', async () => {
+    const row = repository.seed(scripted)
+    reviewQueue.add.mockRejectedValueOnce(new Error('redis down'))
+    await expect(service.requestScriptReview(row.id)).rejects.toThrow('redis down')
+    expect(repository.rows.get(row.id)).toMatchObject({
+      scriptReviewStatus: 'failed',
+      scriptReviewError: '下发校验任务失败：redis down',
+      scriptReviewAttempt: 1,
+    })
+  })
+
+  it('投递失败时把生成任务标记为 failed 并抛出错误', async () => {
+    const row = repository.seed(scripted)
+    await reviewDraft(row)
+    clipQueue.add.mockRejectedValueOnce(new Error('redis down'))
+    await expect(service.render(row.id, {})).rejects.toThrow('redis down')
+    expect(repository.rows.get(row.id)).toMatchObject({
+      status: VideoGenerationStatus.FAILED,
+      failedStage: 'video',
+      error: '下发任务失败：redis down',
+    })
+  })
+
+  it('不存在的生成任务返回 NOT_FOUND，列表按创建时间倒序', async () => {
+    await expect(service.get('00000000-0000-4000-8000-000000000000')).rejects.toMatchObject({
+      errorCode: ErrorCode.NOT_FOUND,
+    })
+    const first = repository.seed(scripted)
+    const second = repository.seed(scripted)
+    const page = await service.list({ page: 1, pageSize: 20 })
+    expect(page.total).toBe(2)
+    expect(page.items.map(item => item.id)).toEqual([second.id, first.id])
+  })
+
+  it('运行信息返回当前的脚本与镜头合成引擎，以及模型设置的生效值与来源', async () => {
+    const meta = await service.meta()
+    expect(meta).toMatchObject({
+      clipEngine: null,
+      scriptEngine: { id: 'mock', label: expect.any(String) },
+      renderEngine: { id: 'mock', label: expect.any(String) },
+    })
+    expect(meta.models).toMatchObject({
+      defaultEngine: 'codex',
+      effectiveEngines: {
+        'video-script': 'agy',
+        'video-analysis': 'codex',
+        'product-views': 'codex',
+      },
+      sources: {
+        defaultEngine: 'database',
+        'video-script': 'database',
+        'video-analysis': 'database',
+        'product-views': 'database',
+        clipModels: 'database',
+      },
+      customModel: { enabled: false, model: null, hasApiKey: false },
+      defaultClipModel: 'wan-fast',
+      defaultClipResolution: '720P',
+    })
+    expect(meta.models.clipModels).toEqual([
+      { id: 'wan-fast', label: '万相快速版', resolutions: ['720P', '1080P'] },
+    ])
+  })
+
+  it('剪辑按任务版本提交，不校验付费生成配置或重新确认设定图', async () => {
+    const row = repository.seed({ ...scripted, productViewsConfirmedIds: null })
+    const edit = { clipIds: ['clip-1'], captionsEnabled: false, keepAudio: false, captions: [] }
+    await expect(service.compose(row.id, { ...edit, attempt: 0 })).rejects.toThrow('任务已更新')
+    expect(clipQueue.jobs).toHaveLength(0)
+    expect(await service.compose(row.id, { ...edit, attempt: 1 })).toMatchObject({
+      status: VideoGenerationStatus.COMPOSING,
+      running: true,
+    })
+    expect(clips.editSources).toHaveBeenCalledWith(expect.objectContaining({ id: row.id }), edit)
+    expect(clips.validateRender).not.toHaveBeenCalled()
+    expect(clipQueue.jobs[0]?.data).toMatchObject({ operation: 'compose', attempt: 2 })
+    expect(repository.rows.get(row.id)?.edit).toEqual(edit)
+  })
+  it('镜头请求只投递镜头任务', async () => {
+    const row = repository.seed(scripted)
+    await reviewDraft(row)
+    await service.render(row.id, {}, true)
+    expect(clipQueue.jobs[0]?.data).toMatchObject({ operation: 'clips', attempt: 3 })
+  })
+  it('兼容旧接口生成镜头：先预检镜头再投递独立队列，进度查询使用同一队列', async () => {
+    const row = repository.seed(scripted)
+    await reviewDraft(row)
+    const result = await service.render(row.id, {})
+    expect(clips.validateRender).toHaveBeenCalledWith(expect.objectContaining({ id: row.id }), [])
+    expect(clipQueue.jobs).toHaveLength(1)
+    expect(queue.jobs).toHaveLength(0)
+    expect(clipQueue.jobs[0]?.opts.attempts).toBe(1)
+    expect(result).toMatchObject({ running: true, clipAudio: false })
+    clipQueue.states.clear()
+    expect(await service.get(row.id)).toMatchObject({ running: false, interrupted: true })
+  })
+
+  it('镜头生成服务未配置或预检失败时不投递渲染', async () => {
+    const row = repository.seed(scripted)
+    clips.validateRender.mockRejectedValueOnce(new Error('尚未配置 ComfyUI 镜头生成服务'))
+    await expect(service.render(row.id, {})).rejects.toThrow('尚未配置')
+    expect(clipQueue.add).not.toHaveBeenCalled()
+    expect(repository.rows.get(row.id)?.status).toBe(VideoGenerationStatus.SCRIPTED)
+  })
+
+  it('创建时保存原生声音开关；渲染可切换，未传时沿用任务设置', async () => {
+    const created = await service.create({ ...input, clipAudio: true })
+    expect(created.clipAudio).toBe(true)
+    expect(repository.rows.get(created.id)?.clipAudio).toBe(true)
+    expect((await service.create(input)).clipAudio).toBe(false)
+
+    const row = repository.seed({ ...scripted, clipAudio: false })
+    await reviewDraft(row, { clipAudio: true })
+    expect(await service.render(row.id, { clipAudio: true })).toMatchObject({ clipAudio: true })
+    expect(clips.validateRender).toHaveBeenLastCalledWith(
+      expect.objectContaining({ clipAudio: true }),
+      [],
+    )
+    clipQueue.states.clear()
+    await service.render(row.id, {})
+    expect(repository.rows.get(row.id)?.clipAudio).toBe(true)
+  })
+
+  it('创建时保存字幕烧录开关（默认开启）；渲染可切换，未传时沿用任务设置', async () => {
+    const created = await service.create(input)
+    expect(created.captionsEnabled).toBe(true)
+    expect(repository.rows.get(created.id)?.captionsEnabled).toBe(true)
+    const off = await service.create({ ...input, captionsEnabled: false })
+    expect(off.captionsEnabled).toBe(false)
+    expect(repository.rows.get(off.id)?.captionsEnabled).toBe(false)
+
+    const row = repository.seed({ ...scripted, captionsEnabled: true })
+    await reviewDraft(row, { captionsEnabled: false })
+    expect(await service.render(row.id, { captionsEnabled: false })).toMatchObject({
+      captionsEnabled: false,
+    })
+    expect(clips.validateRender).toHaveBeenLastCalledWith(
+      expect.objectContaining({ captionsEnabled: false }),
+      [],
+    )
+    clipQueue.states.clear()
+    await service.render(row.id, {})
+    expect(repository.rows.get(row.id)?.captionsEnabled).toBe(false)
+    clipQueue.states.clear()
+    await reviewDraft(row, { captionsEnabled: true })
+    await service.render(row.id, { captionsEnabled: true })
+    expect(repository.rows.get(row.id)?.captionsEnabled).toBe(true)
+  })
+
+  it('旧任务没有字幕开关时按开启展示与渲染', async () => {
+    const row = repository.seed({ ...scripted, captionsEnabled: undefined })
+    expect((await service.get(row.id)).captionsEnabled).toBe(true)
+    await reviewDraft(row)
+    await service.render(row.id, {})
+    expect(repository.rows.get(row.id)?.captionsEnabled).toBe(true)
+  })
+
+  it('重新生成指定镜头无需额外开关，素材 id 随渲染保存', async () => {
+    const row = repository.seed(scripted)
+    await reviewDraft(row)
+    const clipId = '55555555-5555-4555-8555-555555555555'
+    await service.render(row.id, { regenerateClipIds: [clipId] })
+    expect(clips.validateRender).toHaveBeenCalledWith(expect.anything(), [clipId])
+    expect(repository.rows.get(row.id)?.regenerateClipIds).toEqual([clipId])
+  })
+  it('镜头画质与模型随渲染保存，未传时沿用任务设置', async () => {
+    const row = repository.seed(scripted)
+    await reviewDraft(row)
+    const result = await service.render(row.id, {
+      clipResolution: '1080P',
+      clipModel: 'happywan-prime',
+    })
+    expect(result).toMatchObject({ clipResolution: '1080P', clipModel: 'happywan-prime' })
+    expect(clips.validateRender).toHaveBeenCalledWith(
+      expect.objectContaining({ clipResolution: '1080P', clipModel: 'happywan-prime' }),
+      [],
+    )
+    clipQueue.states.clear()
+    await service.render(row.id, { clipResolution: '480P' })
+    expect(repository.rows.get(row.id)).toMatchObject({
+      clipResolution: '480P',
+      clipModel: 'happywan-prime',
+    })
+  })
+  it('镜头生成方式与引导方式随渲染保存；首帧模式缺少首帧图时返回 INVALID_STATE', async () => {
+    const row = repository.seed(scripted)
+    await reviewDraft(row, { clipSplitMode: 'single', clipGuideMode: 'first_frame' })
+    const result = await service.render(row.id, {
+      clipSplitMode: 'single',
+      clipGuideMode: 'first_frame',
+    })
+    expect(result).toMatchObject({ clipSplitMode: 'single', clipGuideMode: 'first_frame' })
+    expect(clips.validateRender).toHaveBeenCalledWith(
+      expect.objectContaining({ clipSplitMode: 'single', clipGuideMode: 'first_frame' }),
+      [],
+    )
+
+    clipQueue.states.clear()
+    referenceImages.hasFirstFrame.mockResolvedValue(false)
+    await expect(service.render(row.id, { clipGuideMode: 'first_frame' })).rejects.toMatchObject({
+      errorCode: ErrorCode.INVALID_STATE,
+    })
+    expect(clips.validateRender).toHaveBeenCalledTimes(1)
+    expect(clipQueue.add).toHaveBeenCalledTimes(1)
+  })
+})

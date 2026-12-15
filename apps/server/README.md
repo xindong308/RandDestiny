@@ -1,0 +1,52 @@
+# @knowframe/server — NestJS 后端
+
+提供 `/api/v1` REST API 和 OpenAPI 文档（`/api/docs`），承载全部业务逻辑。外部能力（Agent、bot 校验、大模型、TTS、视频生成、爬虫、存储、发布、Wiki）通过 `src/integrations` 中的接口接入，默认全部使用 mock 适配器。
+
+## 结构
+
+| 目录 | 说明 |
+| --- | --- |
+| `src/main.ts` / `src/app.module.ts` | API 进程：HTTP、Swagger、全局校验管道、响应拦截器、异常过滤器、限流、中间件 |
+| `src/worker.ts` / `src/worker.module.ts` | worker 进程：只消费队列，不启动 HTTP |
+| `src/workers.module.ts` | 汇总各模块的队列处理器 |
+| `src/common` | `exceptions`、`filters`、`interceptors`、`middlewares`、`dtos`，以及 `modules/infra`（配置、TypeORM、BullMQ、事件）与 `modules/health` |
+| `src/configs` | 环境变量 Zod 校验、TypeORM 选项与 CLI 数据源、队列默认策略、Swagger |
+| `src/modules/intel` | ① 情报中心：热点资讯采集（清洗、去重、溯源标注）、行业采集配置与爆款内容采集、用户画像推断、爆款规律总结、每日定时采集 |
+| `src/modules/knowledge` | ② 知识库：入库审批、入库、版本、语义检索 |
+| `src/modules/video` | ③ 生成视频：视频分析；视频工作室（脚本生成、HappyWan 镜头生成与 FFmpeg 合成、评分、发布与数据同步） |
+| `src/integrations` | 外部能力接口与适配器 |
+| `src/migrations` | TypeORM 迁移（含 pgvector 扩展与 HNSW 索引） |
+
+## 模块依赖
+
+```text
+intel ──► knowledge ◄── video
+```
+
+intel 与 video 只使用 knowledge 导出的入库审批与检索服务，二者互不依赖。详见 `AGENTS.md` 第 4 节。
+
+## 运行
+
+```bash
+cp .env.example .env         # 变量说明见 src/configs/env.config.ts
+pnpm migration:run           # 执行迁移
+pnpm dev                     # 开发模式（默认 API 进程内同时消费队列）
+pnpm build && pnpm start     # 生产模式 API
+pnpm start:worker            # 单独的 worker 进程（API 需设置 API_RUN_WORKERS=false）
+pnpm test                    # Jest 单元测试
+```
+
+修改实体后生成迁移：`pnpm migration:generate src/migrations/<名称>`，生成后人工检查。
+
+开发服务通过 `tsconfig.dev.json` 编译到 `.dev/dist`，生产构建仍输出到 `dist`。两者的增量编译缓存也各自独立，运行 `pnpm build` 不会清掉开发服务的入口文件。启动开发后端请使用 `pnpm dev`，避免直接以默认配置运行 `nest start --watch`；同一工作区只启动一组开发服务。
+
+## 企业工作空间
+
+`common/workspace/` 统一处理访问密钥、企业目录、HTTP 上下文、TypeORM 视图和队列归属。`GET /api/v1/workspaces` 返回允许访问的企业，业务接口使用 `X-Workspace-Id`。生产或网络访问前请配置 `WORKSPACE_ACCESS_KEYS`。
+
+API 与 worker 使用 `kf_workspace` 的可更新视图，迁移 CLI 使用 `public`。新增业务表、增减列或调整视图依赖时，需在同一迁移中维护工作空间视图与写入约束。请参阅[部署、历史数据处理与测试说明](../../docs/enterprise-workspaces.md)。
+
+## 统一响应
+
+- 成功：`{ code: 200, msg, data, requestId }`
+- 失败：`{ code, errorCode, msg, data: null, details?, requestId, timestamp, path }`，`errorCode` 见 `@knowframe/shared` 的 `ErrorCode`。

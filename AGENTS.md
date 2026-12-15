@@ -1,0 +1,281 @@
+# AGENTS.md
+
+本文件是 KnowFrame 的代码规范与协作守则，人类开发者和 AI Agent 都必须遵守。项目背景与架构见 [README.md](./README.md)。
+
+技术栈：**React + Ant Design（apps/web）+ NestJS + TypeORM（apps/server）+ TypeScript**，pnpm monorepo。数据存 PostgreSQL（pgvector 做向量检索），异步任务走 BullMQ + Redis。Agent（Mastra）、大模型等外部能力一律通过 `apps/server/src/integrations` 中的接口接入。
+
+本仓库已精简为单用户短剧制作平台，仅保留 `video` 一个业务模块。
+
+后端写法沿用 [nestadmin](https://github.com/cxq1239035450/nestadmin) 的约定：`common/` 分层目录、路径别名、统一响应 `{ code, msg, data }`、全局异常过滤器、Swagger、TypeORM 数据源与迁移、`__test__` 测试目录。
+
+## 1. 开始工作前
+
+- 先读 `README.md` 了解整体架构，再读要修改的模块目录下的 `README.md`。
+- 确认改动属于哪一层：前端、后端业务模块、接入层还是共享包。
+- 涉及前后端接口的改动，先改 `packages/shared` 中的 schema，再改两端实现。
+- 不确定模块归属或接口设计时，先提问，不要自行扩大改动范围。
+
+## 2. 文件头注释（必须）
+
+每个源码文件（`.ts`、`.tsx`、`.js`、`.mjs`，包括测试、配置和迁移文件）第一行必须是文件头注释，说明这个文件负责什么：
+
+```ts
+/**
+ * @file 短剧脚本队列执行服务
+ * @description 执行 video-studio 队列的脚本步骤：调 Agent 写出脚本并按共享 schema 规整，再提交 bot 校验；不负责镜头生成与成片合成。
+ */
+```
+
+- `@file`：一句话说明文件是什么（名词短语），例如“任务实体”“统一请求客户端”。
+- `@description`：说明职责、边界和关键约束（谁调用它、它不负责什么、有哪些不变量），不复述代码细节。
+- 文件职责变化时同步修改头注释；头注释与内容不符视为缺陷。
+- CSS 文件用一行 `/* ... */` 说明用途。JSON 等不支持注释的文件不需要头注释。
+- 文件中的其他注释只解释“为什么”，不复述代码在做什么。
+
+## 3. 仓库结构与依赖规则
+
+| 位置 | 允许依赖 | 禁止 |
+| --- | --- | --- |
+| `packages/shared` | zod 等纯 TS 库 | 依赖 React、Nest、任何 `apps/*` |
+| `apps/web` | `@knowframe/shared` | import `apps/server` 的任何代码 |
+| `apps/server` | `@knowframe/shared` | import `apps/web` 的任何代码 |
+
+- 包名统一为 `@knowframe/<名称>`：`@knowframe/web`、`@knowframe/server`、`@knowframe/shared`。
+- 前后端之间只通过 HTTP API 通信，共享的只有 `packages/shared` 里的类型、schema 和枚举。
+- `packages/shared` 修改后需要重新构建（`pnpm --filter @knowframe/shared build`，`pnpm dev` 会自动 watch）。
+
+## 4. 后端业务模块边界（apps/server/src/modules）
+
+平台只有一个业务模块 `video`（子目录 `analysis`、`clips`、`compose`、`media`、`publish`、`references`、`review`、`studio`、`views` 与 `entities`）。模块内按制作环节拆子目录，子目录之间可以直接使用对方的 Service 与纯函数。
+
+| 模块 | 可以 import 的业务模块 |
+| --- | --- |
+| `video` | 无；需要跨能力协作时使用自己的接入层接口（`@integrations/*`）与 `packages/shared` 中的 schema |
+
+- 业务模块只能依赖自己的实体与内部文件、接入层的接口，以及 `@knowframe/shared`；新增业务模块前先确认是否真的需要拆分。
+- 需要对外通知时通过领域事件（`@nestjs/event-emitter`）传递，事件定义放在模块的 `*.events.ts`。
+- 业务模块禁止直接 import 外部厂商 SDK 或直接发起外部 HTTP 请求，必须通过接入层接口。
+
+## 5. 接入层规范（apps/server/src/integrations）
+
+外部能力（`agent`、`reviewer`、`video-gen`、`storage`、`video-download`）全部按“接口 + 适配器”的方式接入。
+
+### 5.1 目录结构
+
+```text
+integrations/
+├── integration.error.ts         # 统一的外部调用错误
+└── agent/
+    ├── agent.port.ts            # 接口定义 + 注入 token + 输入输出类型
+    ├── agent.module.ts          # 根据 AGENT_PROVIDER 选择适配器
+    └── adapters/
+        ├── mock.adapter.ts      # 默认实现，用于开发与测试
+        └── mastra.adapter.ts    # 具体接入（后续添加）
+```
+
+### 5.2 规则
+
+- 接口用 `interface` 定义，注入 token 用 `Symbol`，命名为 `<能力>_PORT`，例如 `AGENT_PORT`。
+- 业务模块只通过 `@Inject(AGENT_PORT)` 注入接口类型，不得引用任何具体适配器类。
+- 接口的入参和返回值使用项目自己的类型，不暴露厂商 SDK 的类型。
+- 每个接口必须提供 `mock` 适配器；在没有配置外部服务时默认使用 mock，保证本地可运行、测试可离线。mock 的输出必须是确定性的（同一输入同一输出）。
+- 适配器通过环境变量选择，例如 `AGENT_PROVIDER=mock|mastra`，可选值在 `configs/env.config.ts` 中声明并在启动时校验。
+- 适配器负责：超时控制、外部错误转换为 `IntegrationError`（标明是否可重试）、外部返回数据的 Zod 校验。
+- 新增一个接入能力或适配器时，同步更新 `integrations/README.md` 和 `.env.example`。
+
+### 5.3 示例
+
+```ts
+// integrations/agent/agent.port.ts
+export const AGENT_PORT = Symbol('AGENT_PORT')
+
+export interface AgentPort {
+  draftVideoScript(input: DraftVideoScriptInput): Promise<DraftVideoScriptResult>
+}
+
+// modules/video/studio/video-studio-job.service.ts
+@Injectable()
+export class VideoStudioJobService {
+  constructor(@Inject(AGENT_PORT) private readonly agent: AgentPort) {}
+}
+```
+
+## 6. 对外 API 规范（供前端与外部 Agent 调用）
+
+- 所有接口挂在 `/api/v1` 下，路径用复数名词和 kebab-case，例如 `GET /api/v1/video-generations/:id`、`GET /api/v1/video-publications`。文档在 `/api/docs`。
+- 每个 Controller 和 DTO 都要有 `@nestjs/swagger` 注解（`@ApiTags`、`@ApiOperation`、`@ApiOkResponse`），外部 Agent 依据 OpenAPI 文档接入。
+- 请求体与响应体的 schema 定义在 `packages/shared`，后端用 `nestjs-zod` 的 `createZodDto` 生成 DTO，由全局 `ZodValidationPipe` 校验。
+- 成功响应由 `TransformInterceptor` 统一包裹：`{ code: 200, msg, data, requestId }`。Controller 直接返回 `data`，不要自己包裹。
+- 错误响应由 `AllExceptionFilter` 统一生成：`{ code, errorCode, msg, data: null, details?, requestId, timestamp, path }`。`code` 为 HTTP 状态码，`errorCode` 为 `packages/shared` 中 `ErrorCode` 定义的稳定业务错误码。
+- 业务错误抛 `BusinessException`（带 `errorCode`），不要直接抛 `Error`。
+- 列表接口统一分页参数（`page`、`pageSize`）和返回结构（`items`、`total`、`page`、`pageSize`）。
+- 机器调用（外部 Agent、服务）使用 API Key 鉴权，与用户登录鉴权分开；当前为单用户本机使用、接口不做鉴权，鉴权在后续迭代加入，放在 `common/guards`。
+- 长耗时操作（写脚本、生成镜头、合成、视频分析）接口立即返回任务，客户端轮询状态，不同步等待。
+- 破坏性的接口变更需要升级版本号（`/api/v2`），不能直接修改 v1 的语义。
+
+## 7. TypeScript 通用规范
+
+- 开启 `strict` 与 `noUncheckedIndexedAccess`，禁止 `any`；确实无法确定类型时用 `unknown` 并在使用前收窄。
+- 使用 ESM 语法（`import`/`export`），禁止 `require`。
+- 只用具名导出，不用 `export default`。例外：框架要求默认导出的配置文件（`vite.config.ts`、`jest.config.ts`、`eslint.config.mjs`、TypeORM `data-source.ts`）。
+- 导出的函数和类的公共方法写明返回类型。
+- 来自外部的数据（HTTP 请求、外部服务响应、LLM 输出、文件内容）一律用 Zod 校验后再使用；类型通过 `z.infer` 推导，不手写重复定义。
+- 状态、类型等枚举值定义在 `packages/shared/src/enums`，用 `as const` 对象 + 同名类型，不用 TS `enum`，不用魔法字符串。
+
+## 8. 命名规范
+
+| 对象 | 规则 | 示例 |
+| --- | --- | --- |
+| 普通文件、目录 | kebab-case | `script-normalize.ts` |
+| Nest 文件 | kebab-case + 角色后缀 | `video.module.ts`、`video-studio.controller.ts`、`video-generation.service.ts`、`video-studio.dto.ts`、`video-generation.entity.ts`、`video-studio.processor.ts`、`agent.port.ts`、`mock.adapter.ts` |
+| React 组件文件 | PascalCase | `GenerationStatusTag.tsx` |
+| React Hook | `use` 开头的 camelCase | `useStudioParams` |
+| 类、类型、Zod schema | PascalCase，schema 加 `Schema` 后缀，实体加 `Entity` 后缀 | `VideoClipSchema`、`VideoClipEntity` |
+| 函数、变量 | camelCase，函数以动词开头 | `buildScriptPrompt` |
+| 常量、注入 token | UPPER_SNAKE_CASE | `VIDEO_DURATION_MAX_SEC`、`AGENT_PORT` |
+| 数据库表、列 | snake_case，表名用复数 | `video_generations.drama_options` |
+| 后端测试 | 放在模块的 `__test__/` 目录，`<被测文件>.spec.ts` | `video/__test__/script-normalize.spec.ts` |
+| 前端测试 | 与被测文件同目录，`<被测文件>.test.ts(x)` | `lib/request.test.ts` |
+
+## 9. 后端规范（apps/server）
+
+### 9.1 目录结构
+
+```text
+src/
+├── main.ts                  # API 进程入口
+├── worker.ts                # worker 进程入口（只消费队列，不启动 HTTP）
+├── app.module.ts / worker.module.ts / workers.module.ts
+├── common/
+│   ├── decorators/  dtos/  exceptions/  filters/  guards/  interceptors/  middlewares/  pipes/
+│   └── modules/             # infra（配置、TypeORM、BullMQ、事件）、health
+├── configs/                 # 环境变量、ORM、队列、Swagger、常量
+├── enums/                   # 仅后端使用的枚举（队列名等），前后端共用的放 shared
+├── integrations/            # 外部能力接口与适配器
+├── migrations/              # TypeORM 迁移
+├── modules/<业务模块>/
+│   ├── <模块>.module.ts
+│   ├── <模块>.controller.ts # 只做参数接收与返回，不写业务逻辑
+│   ├── <模块>.service.ts    # 业务逻辑
+│   ├── <模块>.mapper.ts     # 实体 → shared 中的对外结构
+│   ├── <模块>.processor.ts  # 队列处理器（只注册在 <模块>-worker.module.ts）
+│   ├── <模块>.events.ts     # 对外发布的领域事件
+│   ├── dto/  entities/  __test__/  <子目录>/
+│   └── README.md
+├── types/                   # 全局类型扩展
+└── utils/                   # 无状态工具函数
+```
+
+### 9.2 路径别名
+
+跨目录 import 使用别名，同一模块内部用相对路径：`@common/*`、`@configs/*`、`@decorators/*`、`@dtos/*`、`@enums/*`、`@exceptions/*`、`@filters/*`、`@guards/*`、`@integrations/*`、`@interceptors/*`、`@middlewares/*`、`@modules/*`、`@pipes/*`、`@utils/*`。新增别名时同时修改 `tsconfig.json` 和 `jest.config.ts`。
+
+### 9.3 规则
+
+- Controller 只负责 HTTP 层：接收参数、调用 Service、返回数据。
+- 实体只在本模块内使用，对外返回前用 mapper 显式转换为 shared 中的结构，禁止把实体直接返回给前端。
+- 配置通过 `ConfigService<Env, true>` 读取，启动时用 Zod 校验，缺失即报错退出；禁止在业务代码中直接读 `process.env`。
+- 长耗时任务异步执行，任务状态持久化；每个执行步骤必须**幂等**（同一输入重复执行不产生重复数据），使用确定性的幂等键（如队列 `jobId = <generationId>-script-<attempt>`、`<analysisId>-run-<attempt>`），这是重试与恢复的前提。
+- 状态流转使用条件更新（`UPDATE ... WHERE status = 当前状态`）或悲观锁，防止并发重复推进。
+
+### 9.4 数据库（TypeORM + PostgreSQL）
+
+- 实体文件放在 `modules/<模块>/entities/*.entity.ts`，按目录约定自动发现，不需要手动注册到根模块。
+- 每一列都要写 `comment`；时间列用 `timestamptz`；主键用 `uuid`。
+- 数据库列名由 `SnakeNamingStrategy` 自动转为 snake_case，实体属性保持 camelCase，不要手写 `name`。
+- 表结构只通过迁移变更，任何环境都不开 `synchronize`。修改实体后执行 `pnpm --filter @knowframe/server migration:generate src/migrations/<名称>` 生成迁移并人工检查。
+- TypeORM 无法表达的结构（pgvector 扩展、HNSW 索引）在迁移中手写，并在实体上用 `synchronize: false` 声明，防止下次生成迁移时被删除。
+- 向量检索 SQL 的 `ORDER BY` 必须直接使用距离表达式（`embedding <=> $1`），才能命中 HNSW 索引。
+
+### 9.5 队列（BullMQ + Redis）
+
+- 队列名、任务名集中定义在 `enums/queue.enum.ts`，现有 5 个队列：`video-studio`（`studio-script`）、`video-clips`（`studio-render`，按 `operation` 分派镜头生成与合成）、`video-product-views`（`product-views-generate`）、`video-analysis`（`analysis-run`）、`video-review`（`studio-script-review`、`analysis-review`）。
+- 投递任务时必须指定确定性的 `jobId`（用 `-` 连接，BullMQ 不允许 `:`），相同步骤重复投递会被去重。
+- 处理器（`@Processor`）只注册在 `<模块>-worker.module.ts`，由 `WorkersModule` 汇总；API 进程是否同时消费由 `API_RUN_WORKERS` 控制，生产环境单独运行 worker。
+- 处理器失败时抛出错误交给 BullMQ 重试；重试耗尽后再把对应业务记录标记为失败。
+- 先提交状态变更，再投递队列任务。在事务中改状态时，必须等事务提交后再投递：worker 的回报是带前置状态的条件更新，提交前看不到新状态，回报会被丢弃。
+
+## 10. 前端规范（apps/web）
+
+### 10.1 目录结构
+
+```text
+src/
+├── app/            # 根组件、路由、布局
+├── pages/          # 路由页面，只做组合，可以组合多个 feature
+├── features/       # 按业务划分：video-studio、video-analysis
+│   └── video-studio/
+│       ├── api/video-studio.api.ts   # 请求函数与 Query hooks
+│       ├── components/
+│       └── generation-status.ts      # 展示配置与纯函数
+├── components/     # 跨功能复用的通用组件
+├── lib/            # 请求客户端、Query 客户端、格式化工具
+└── styles/
+```
+
+### 10.2 规则
+
+- 只用函数组件和 Hooks；UI 组件使用 Ant Design，优先用主题 token，少写自定义 CSS。
+- 服务端数据统一用 TanStack Query 管理，组件中禁止直接调用 `fetch` 或请求客户端，必须通过 `features/*/api` 中的 hook。
+- 所有请求经过 `lib/request.ts`：处理 `/api/v1` 前缀、解包 `{ code, msg, data }`、用 shared 中的 schema 校验返回数据，错误统一为 `ApiError`。
+- 请求与响应类型来自 `@knowframe/shared`，不在前端重复定义。
+- `features/` 之间不互相 import；需要复用的内容上移到 `components/` 或 `lib/`。
+- 组件超过约 200 行时拆分；业务逻辑抽到 hook 或纯函数中。
+- 长耗时任务的进度通过轮询展示，页面需处理加载、空数据和错误三种状态。
+
+## 11. 数据与溯源
+
+- 时间统一使用 ISO 8601 格式，存储使用 UTC（`timestamptz`），前端按用户时区展示。
+
+## 12. 视频处理
+
+- FFmpeg 等外部命令只通过 video 模块内的封装调用，参数以数组传入，禁止拼接命令字符串。
+- 中间产物（参考图片、抽帧、成片）按所属记录 id（生成任务、渲染、分析）组织存放，便于重试时复用。
+- 媒体文件、模型权重等大文件不进 Git。
+- 质检必须输出结构化结果：分数 + 问题列表（问题类型、时间码、描述），即 bot 校验的评分表（`Scorecard`）。
+
+## 13. 日志、配置与密钥
+
+- 后端使用 Nest `Logger` 输出结构化日志（对象），HTTP 日志带 `requestId`，队列任务相关日志带业务记录 id（如 `generationId`、`analysisId`）。
+- 日志中禁止输出密钥、令牌、Cookie 及用户隐私数据。
+- `apps/server/.env.example` 列出所需变量，真实的 `.env` 禁止提交。
+- 外部服务密钥只在后端读取，前端代码中不得出现任何密钥。
+
+## 14. 代码风格
+
+- 格式化交给 Prettier（单引号、不加分号、尾随逗号、箭头函数单参数不加括号、行宽 100），lint 交给 ESLint（根目录 `eslint.config.mjs`），不手动争论格式。
+- 函数保持单一职责；副作用集中在边缘层，核心逻辑写成可单测的纯函数（如 `video/studio/script-normalize`、`video/clips/clip-plan`）。
+- 不留无用代码、调试输出和被注释掉的代码块。
+
+## 15. 测试
+
+- 新功能和缺陷修复都要有测试覆盖。
+- 后端：Jest，Service 单元测试使用 mock 适配器和内存替身替代外部服务与数据库。
+- 前端：Vitest，纯函数与 hook 优先测试，接口请求使用 mock。
+- `packages/shared` 中的 schema 要有测试（Vitest），覆盖合法与非法样例。
+- 异步流程至少覆盖：正常完成、步骤失败后重试、重试耗尽后标记失败。
+
+## 16. 提交前检查
+
+提交前必须在仓库根目录通过：
+
+```bash
+pnpm lint
+pnpm typecheck
+pnpm test
+pnpm build
+```
+
+## 17. Git 规范
+
+- 提交信息遵循 Conventional Commits，scope 使用模块名：
+  - `feat(video): 新增短剧题材预设`
+  - `feat(integrations): 新增 mastra agent 适配器`
+  - `fix(web): 修复成片列表分页`
+  - `refactor(shared): 拆分视频发布 schema`
+- 一个提交只做一件事；改动接口或 schema 的提交需同时更新相关文档。
+
+## 18. 文档同步
+
+- 新增或调整模块、接入能力、对外接口时，同步更新根目录 `README.md` 和对应目录的 `README.md`。
+- 本规范如需修改，在提交信息中说明原因。

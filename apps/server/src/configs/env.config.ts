@@ -1,0 +1,307 @@
+/**
+ * @file 环境变量配置
+ * @description 定义并校验全部环境变量（含跨变量约束，如生产环境或 API/worker 分进程时禁止进程内 mock 存储）；提供 Nest ConfigModule 选项，以及不依赖 Nest 容器的加载函数（供入口文件与 TypeORM CLI 使用）。API 与 worker 进程使用同一套校验。
+ */
+import { existsSync, readFileSync } from 'fs'
+import { join } from 'path'
+import type { ConfigModuleOptions } from '@nestjs/config'
+import { parse } from 'dotenv'
+import { z } from 'zod'
+import { VIDEO_ANALYSIS_MAX_FRAMES } from '@knowframe/shared'
+
+/** 空字符串视为未配置，便于在 .env 中留空 */
+const optionalString = z
+  .string()
+  .optional()
+  .transform(v => v || undefined)
+
+/** Mastra 中执行 Agent 任务的 CLI */
+const mastraEngineSchema = z.enum(['agy', 'codex'])
+/** 引擎变量的空字符串视为未配置：留空时由模型设置与内置默认决定 */
+const mastraEngineOverride = z.preprocess(
+  v => (typeof v === 'string' && v.trim() === '' ? undefined : v),
+  mastraEngineSchema.optional(),
+)
+/** ComfyUI 画质的空字符串视为未配置：留空时由内置默认决定 */
+const comfyResolutionOverride = z.preprocess(
+  v => (typeof v === 'string' && v.trim() === '' ? undefined : v),
+  z.enum(['480P', '720P', '1080P']).optional(),
+)
+
+export const EnvSchema = z
+  .object({
+    NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
+    SERVER_PORT: z.coerce.number().int().positive().default(3100),
+    CORS_ORIGINS: z
+      .string()
+      .default('http://localhost:5180')
+      .transform(v =>
+        v
+          .split(',')
+          .map(s => s.trim())
+          .filter(Boolean),
+      ),
+    /** API 进程是否同时运行队列 worker；生产环境建议关闭并单独启动 worker */
+    API_RUN_WORKERS: z.stringbool().default(true),
+
+    DB_HOST: z.string().min(1).default('localhost'),
+    DB_PORT: z.coerce.number().int().positive().default(5432),
+    DB_USERNAME: z.string().min(1),
+    DB_PASSWORD: z.string().min(1),
+    DB_DATABASE: z.string().min(1),
+    DB_LOGGING: z.stringbool().default(false),
+
+    REDIS_HOST: z.string().min(1).default('localhost'),
+    REDIS_PORT: z.coerce.number().int().positive().default(6379),
+    REDIS_PASSWORD: optionalString,
+    REDIS_DB: z.coerce.number().int().min(0).default(0),
+
+    THROTTLE_TTL_MS: z.coerce.number().int().positive().default(60_000),
+    THROTTLE_LIMIT: z.coerce.number().int().positive().default(100),
+
+    AGENT_PROVIDER: z.enum(['mock', 'mastra']).default('mock'),
+    VIDEO_GEN_PROVIDER: z.enum(['mock', 'comfyui']).default('mock'),
+    COMFYUI_API_URL: optionalString.pipe(z.url().optional()),
+    /** 任务未选择画质时的回退值；留空时用内置默认 720P */
+    COMFYUI_VIDEO_RESOLUTION: comfyResolutionOverride,
+    COMFYUI_REQUEST_TIMEOUT_MS: z.coerce.number().int().positive().default(120_000),
+    COMFYUI_POLL_INTERVAL_MS: z.coerce.number().int().min(1000).default(5000),
+    COMFYUI_GENERATION_TIMEOUT_MS: z.coerce.number().int().positive().default(3_900_000),
+    COMFYUI_MAX_VIDEO_BYTES: z.coerce
+      .number()
+      .int()
+      .positive()
+      .default(200 * 1024 * 1024),
+    STORAGE_PROVIDER: z.enum(['mock', 'local', 'oss']).default('mock'),
+    /** bot 校验（评分表）：mock 或 Rakazo */
+    REVIEWER_PROVIDER: z.enum(['mock', 'rakazo']).default('mock'),
+    /** 按链接下载视频（视频分析）：mock（内置样例视频）或 ytdlp（本机 yt-dlp） */
+    VIDEO_DOWNLOAD_PROVIDER: z.enum(['mock', 'ytdlp']).default('mock'),
+
+    /** Mastra 服务地址（mastra dev 默认 http://localhost:4111），AGENT_PROVIDER=mastra 时必填 */
+    MASTRA_API_URL: optionalString.pipe(z.url().optional()),
+    /** Mastra 开启鉴权时填写，作为 Bearer token 发送；本地 mastra dev 留空 */
+    MASTRA_API_KEY: optionalString,
+    /** 承接 Agent 任务的 Mastra workflow（调用本机 agy CLI） */
+    MASTRA_AGY_WORKFLOW_ID: z.string().trim().min(1).default('agy-task'),
+    /** 承接 Agent 任务的 Mastra workflow（调用本机 codex CLI） */
+    MASTRA_CODEX_WORKFLOW_ID: z.string().trim().min(1).default('codex-task'),
+    /** 全局默认 CLI 的回退值：模型设置中保存过则以其为准，留空时回退到内置默认 agy */
+    MASTRA_ENGINE: mastraEngineOverride,
+    /** 按能力选择 CLI，留空沿用 MASTRA_ENGINE */
+    MASTRA_VIDEO_SCRIPT_ENGINE: mastraEngineOverride,
+    MASTRA_VIDEO_ANALYSIS_ENGINE: mastraEngineOverride,
+    MASTRA_PRODUCT_VIEW_ENGINE: mastraEngineOverride,
+    /** 单次 HTTP 请求的超时时间；workflow 本身的执行时长由各调用方的超时控制 */
+    MASTRA_REQUEST_TIMEOUT_MS: z.coerce.number().int().positive().default(30_000),
+    /** 轮询 workflow 运行状态的间隔 */
+    MASTRA_POLL_INTERVAL_MS: z.coerce.number().int().positive().default(3_000),
+
+    /** Rakazo 服务地址，REVIEWER_PROVIDER=rakazo 时必填 */
+    RAKAZO_URL: optionalString.pipe(z.url().optional()),
+    /** Rakazo 设置 → API keys 中创建的 key，REVIEWER_PROVIDER=rakazo 时必填 */
+    RAKAZO_API_KEY: optionalString,
+    /** 各模块校验使用的 bot（名称或 id），需先在 Rakazo 中创建 */
+    RAKAZO_VIDEO_ANALYSIS_BOT: z.string().trim().min(1).default('KnowFrame 视频分析校验'),
+    RAKAZO_VIDEO_SCRIPT_BOT: z.string().trim().min(1).default('KnowFrame 视频生成校验'),
+    /** 单次 HTTP 请求的超时时间 */
+    RAKAZO_REQUEST_TIMEOUT_MS: z.coerce.number().int().positive().default(30_000),
+    /** 轮询 bot 任务的间隔；每个 key 每分钟最多 60 次请求 */
+    RAKAZO_POLL_INTERVAL_MS: z.coerce.number().int().min(1_000).default(5_000),
+    /** 单次 bot 校验的最长等待时间 */
+    RAKAZO_REVIEW_TIMEOUT_MS: z.coerce.number().int().positive().default(900_000),
+
+    /** 视频分析：Agent 分析视频的最长等待时间 */
+    VIDEO_ANALYSIS_TIMEOUT_MS: z.coerce.number().int().positive().default(900_000),
+    /** 视频分析：按镜头抽帧时至少抽取的关键帧数（镜头太少时按时长均匀补足） */
+    VIDEO_ANALYSIS_FRAME_COUNT: z.coerce.number().int().min(1).max(16).default(8),
+    /** 视频分析：最多抽取的关键帧数；镜头较多时每个镜头只取一帧，再均匀挑选镜头 */
+    VIDEO_ANALYSIS_MAX_FRAMES: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(VIDEO_ANALYSIS_MAX_FRAMES)
+      .default(24),
+    /** 视频分析：镜头切换检测阈值（ffmpeg scene 分数，越小越敏感） */
+    VIDEO_ANALYSIS_SCENE_THRESHOLD: z.coerce.number().min(0.05).max(0.9).default(0.3),
+    /** 按链接下载视频的最长时间 */
+    VIDEO_DOWNLOAD_TIMEOUT_MS: z.coerce.number().int().positive().default(600_000),
+    /** yt-dlp 可执行文件，VIDEO_DOWNLOAD_PROVIDER=ytdlp 时使用 */
+    YTDLP_PATH: z.string().trim().min(1).default('yt-dlp'),
+    /** yt-dlp 使用的 Netscape 格式 cookies 文件；抖音等平台需要登录态时填写 */
+    YTDLP_COOKIES_FILE: optionalString,
+
+    /** 视频工作室：脚本生成（Agent 读文案/图片写脚本与提示词）的最长等待时间 */
+    VIDEO_SCRIPT_TIMEOUT_MS: z.coerce.number().int().positive().default(300_000),
+    /** 视频工作室：Agent 生成角色设定图的最长等待时间（本机 agy 生成一张约 3 分钟） */
+    PRODUCT_VIEW_TIMEOUT_MS: z.coerce.number().int().positive().default(1_200_000),
+    /** 是否开启脚本 bot 校验驱动的自动修订 */
+    VIDEO_SCRIPT_AUTO_REVISE_ENABLED: z.stringbool().default(false),
+    /** 脚本自动修订触发分数线（bot 结论非 pass 或总分低于此分时自动修订） */
+    VIDEO_SCRIPT_AUTO_REVISE_MIN_SCORE: z.coerce.number().int().min(0).max(100).default(80),
+    /** 单个生成任务最多由 bot 校验自动触发的修订轮数（0 表示不自动修订） */
+    VIDEO_SCRIPT_AUTO_REVISE_MAX_ROUNDS: z.coerce.number().int().min(0).max(10).default(2),
+    /** ffmpeg / ffprobe 可执行文件：镜头合成（VIDEO_GEN_PROVIDER 非 mock）、关键帧抽取与配图补边使用 */
+    FFMPEG_PATH: z.string().trim().min(1).default('ffmpeg'),
+    FFPROBE_PATH: z.string().trim().min(1).default('ffprobe'),
+    /** 镜头合成烧录字幕使用的字体文件，留空时自动查找系统中文字体 */
+    VIDEO_FONT_FILE: optionalString,
+    /** 本地存储根目录（相对 apps/server 或绝对路径），STORAGE_PROVIDER=local 时使用 */
+    STORAGE_LOCAL_DIR: z.string().trim().min(1).default('storage'),
+    OSS_REGION: optionalString,
+    OSS_BUCKET: optionalString,
+    OSS_ENDPOINT: optionalString.pipe(z.url().optional()),
+    OSS_ACCESS_KEY_ID: optionalString,
+    OSS_ACCESS_KEY_SECRET: optionalString,
+    OSS_STS_TOKEN: optionalString,
+    OSS_PREFIX: z.string().trim().default('knowframe'),
+    OSS_REQUEST_TIMEOUT_MS: z.coerce.number().int().positive().default(120_000),
+    OSS_SIGNED_URL_TTL_SEC: z.coerce.number().int().min(60).max(3600).default(900),
+    OSS_LOCAL_FALLBACK_ENABLED: z.stringbool().default(false),
+  })
+  .superRefine((env, ctx) => {
+    if (env.STORAGE_PROVIDER === 'oss') {
+      for (const key of [
+        'OSS_REGION',
+        'OSS_BUCKET',
+        'OSS_ACCESS_KEY_ID',
+        'OSS_ACCESS_KEY_SECRET',
+      ] as const) {
+        if (!env[key])
+          ctx.addIssue({ code: 'custom', path: [key], message: 'STORAGE_PROVIDER=oss 时必须配置' })
+      }
+      if (env.OSS_REGION && !/^oss-[a-z0-9-]+$/.test(env.OSS_REGION))
+        ctx.addIssue({
+          code: 'custom',
+          path: ['OSS_REGION'],
+          message: '需要 oss-cn-hangzhou 这样的 OSS 区域标识',
+        })
+      if (env.OSS_BUCKET && !/^[a-z0-9][a-z0-9-]{1,61}[a-z0-9]$/.test(env.OSS_BUCKET))
+        ctx.addIssue({
+          code: 'custom',
+          path: ['OSS_BUCKET'],
+          message: 'OSS Bucket 名称无效',
+        })
+      if (env.OSS_ENDPOINT) {
+        const endpoint = new URL(env.OSS_ENDPOINT)
+        if (
+          endpoint.protocol !== 'https:' ||
+          endpoint.username ||
+          endpoint.password ||
+          endpoint.search ||
+          endpoint.hash ||
+          endpoint.pathname !== '/' ||
+          !/^oss-[a-z0-9-]+\.aliyuncs\.com$/.test(endpoint.hostname)
+        )
+          ctx.addIssue({
+            code: 'custom',
+            path: ['OSS_ENDPOINT'],
+            message: '必须为不含凭据的 HTTPS OSS 区域端点',
+          })
+      }
+      if (
+        env.OSS_PREFIX &&
+        env.OSS_PREFIX.split('/').some(
+          part =>
+            !part ||
+            part === '.' ||
+            part === '..' ||
+            /[\\:]/.test(part) ||
+            [...part].some(char => char.charCodeAt(0) < 32),
+        )
+      )
+        ctx.addIssue({
+          code: 'custom',
+          path: ['OSS_PREFIX'],
+          message: '对象前缀不能包含空段、路径跳转或控制字符',
+        })
+    }
+    if (env.VIDEO_GEN_PROVIDER === 'comfyui') {
+      if (
+        !env.COMFYUI_API_URL ||
+        !/^https?:\/\//.test(env.COMFYUI_API_URL) ||
+        (env.COMFYUI_API_URL &&
+          (new URL(env.COMFYUI_API_URL).username || new URL(env.COMFYUI_API_URL).password))
+      ) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['COMFYUI_API_URL'],
+          message: 'comfyui 需要不含凭据的 HTTP(S) 地址',
+        })
+      }
+      if (env.STORAGE_PROVIDER === 'mock') {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['STORAGE_PROVIDER'],
+          message: 'comfyui 需要持久化存储，请使用 local 或 oss',
+        })
+      }
+    }
+    if (env.AGENT_PROVIDER === 'mastra' && !env.MASTRA_API_URL) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['MASTRA_API_URL'],
+        message: 'AGENT_PROVIDER=mastra 时必须配置',
+      })
+    }
+    if (env.REVIEWER_PROVIDER === 'rakazo') {
+      for (const key of ['RAKAZO_URL', 'RAKAZO_API_KEY'] as const) {
+        if (!env[key])
+          ctx.addIssue({
+            code: 'custom',
+            path: [key],
+            message: 'REVIEWER_PROVIDER=rakazo 时必须配置',
+          })
+      }
+    }
+    // mock 存储只在单个进程内存中：重启即丢失，API 与独立 worker 进程之间也互相看不到对方写入的媒体
+    if (env.STORAGE_PROVIDER === 'mock') {
+      if (env.NODE_ENV === 'production') {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['STORAGE_PROVIDER'],
+          message:
+            '生产环境不能使用 mock 存储（媒体只保存在进程内存中，重启即丢失），请使用 local 或 oss',
+        })
+      }
+      if (!env.API_RUN_WORKERS) {
+        ctx.addIssue({
+          code: 'custom',
+          path: ['STORAGE_PROVIDER'],
+          message:
+            'API_RUN_WORKERS=false 表示 API 与 worker 分进程运行，mock 存储无法在进程间共享媒体，请使用 local（共享目录）或 oss',
+        })
+      }
+    }
+  })
+export type Env = z.infer<typeof EnvSchema>
+
+/** 环境变量文件，前面的优先级更高 */
+export function envFilePaths(): string[] {
+  const mode = process.env.NODE_ENV ?? 'development'
+  return [`.env.${mode}`, '.env']
+}
+
+export function validateEnv(raw: Record<string, unknown>): Env {
+  const result = EnvSchema.safeParse(raw)
+  if (!result.success) {
+    throw new Error(`环境变量校验失败：\n${z.prettifyError(result.error)}`)
+  }
+  return result.data
+}
+
+/** 优先级：进程环境变量 > .env.<NODE_ENV> > .env */
+export function loadEnv(): Env {
+  const fromFiles = [...envFilePaths()].reverse().reduce<Record<string, string>>((acc, file) => {
+    const fullPath = join(process.cwd(), file)
+    return existsSync(fullPath) ? { ...acc, ...parse(readFileSync(fullPath)) } : acc
+  }, {})
+  return validateEnv({ ...fromFiles, ...process.env })
+}
+
+export const configModuleOptions: ConfigModuleOptions = {
+  isGlobal: true,
+  cache: true,
+  envFilePath: envFilePaths(),
+  validate: validateEnv,
+}

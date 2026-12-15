@@ -1,0 +1,526 @@
+/**
+ * @file 视频工作室与剧本、运镜定向优化 schema
+ * @description 定义短视频生成任务（素材或用户自备剧本、可选画面风格、可选的短剧配置（题材、情绪基调、叙事人称、节奏、核心冲突、结尾处理）、发布文案与推荐 Hashtag → bot 校验脚本 → 角色设定图人工确认 → 渲染，可选逐镜头拆分或整段生成、参考图或首帧引导、原生声音与是否烧录字幕）、创作依据、成片、5 维度评分与评分汇总的请求与响应结构；生成与渲染异步执行，客户端轮询生成任务状态。
+ */
+import { z } from 'zod'
+import {
+  RATING_DEFAULT_RATER_ID,
+  RATING_MAX_COMMENT,
+  RATING_MAX_RATER_ID,
+  RATING_MAX_SCORE,
+  RATING_MAX_TAG_LENGTH,
+  RATING_MAX_TAGS,
+  RATING_MIN_SCORE,
+  RATING_SUMMARY_DEFAULT_LIMIT,
+  RATING_SUMMARY_MAX_LIMIT,
+  VIDEO_DEFAULT_DURATION_SEC,
+  VIDEO_DURATION_MAX_SEC,
+  VIDEO_DURATION_MIN_SEC,
+  VIDEO_MAX_CAPTION,
+  VIDEO_MAX_CREATIVE_RATIONALE,
+  VIDEO_MAX_HASHTAGS,
+  VIDEO_MAX_HOOK_PATTERN,
+  VIDEO_MAX_INPUT_TEXT,
+  VIDEO_MAX_NEGATIVE_PROMPT,
+  VIDEO_MAX_PROMPT,
+  VIDEO_MAX_PUBLISH_COPY,
+  VIDEO_MAX_RENDER_META,
+  VIDEO_MAX_REVISION_NOTE,
+  VIDEO_MAX_SCRIPT,
+  VIDEO_MAX_SHOT_VISUAL,
+  VIDEO_MAX_SHOTS,
+  VIDEO_MAX_STYLE,
+  VIDEO_MAX_TARGETED_REVISION_NOTE,
+  VIDEO_MAX_TITLE,
+  VIDEO_MAX_USER_SCRIPT,
+} from '../constants/video-studio.constants'
+import { DEFAULT_OUTPUT_LANGUAGE } from '../constants/video-publish.constants'
+import {
+  OutputLanguage,
+  RatingCriterionKey,
+  VideoAspectRatio,
+  VideoGenerationStage,
+  VideoGenerationStatus,
+  VideoRenderSource,
+  VideoRevisionTarget,
+} from '../enums/video-studio.enum'
+import {
+  VideoClipGuideMode,
+  VideoClipResolution,
+  VideoClipSplitMode,
+} from '../enums/video-clip.enum'
+import {
+  DramaEndingCtaId,
+  DramaGenreId,
+  DramaMood,
+  DramaNarrativePerson,
+  DramaPace,
+} from '../enums/video-drama.enum'
+import {
+  VIDEO_MAX_CHARACTER_NAME,
+  VIDEO_MAX_CHARACTER_PERSONA,
+  VIDEO_MAX_DRAMA_CONFLICT,
+} from '../constants/video-drama.constants'
+import { BotReviewSchema } from './bot-review.schema'
+import { AgentEngineId, ModelSettingCapability } from '../enums/model-settings.enum'
+import {
+  ModelSettingSourceMapSchema,
+  VideoClipModelEntrySchema,
+  VideoClipModelIdSchema,
+} from './model-settings.schema'
+import { PaginationQuerySchema, hashtagList } from './common.schema'
+import { VideoDramaOptionsSchema } from './video-drama.schema'
+
+/** multipart 表单中的空字符串视为未填写 */
+const emptyToUndefined = (value: unknown): unknown =>
+  typeof value === 'string' && value.trim() === '' ? undefined : value
+
+/** multipart 表单中的布尔值：'true'/'1' 为 true，'false'/'0' 为 false，空串视为未填写；z.coerce.boolean 会把 'false' 转成 true，不能使用 */
+const parseMultipartBoolean = (value: unknown): unknown => {
+  if (typeof value !== 'string') return value
+  const normalized = value.trim().toLowerCase()
+  if (normalized === '') return undefined
+  if (normalized === 'true' || normalized === '1') return true
+  if (normalized === 'false' || normalized === '0') return false
+  return value
+}
+
+/** 脚本中的一段：按时间首尾相接覆盖整条视频；短剧镜头补充场景、出场角色与台词 */
+const VideoShotSchema = z.object({
+  startSec: z.number().min(0),
+  endSec: z.number().positive(),
+  /** 画面描述：场景动作与镜头意图 */
+  visual: z.string().max(VIDEO_MAX_SHOT_VISUAL),
+  /** 屏幕字幕（旁白或歌词）；台词在 dialogue 中 */
+  caption: z.string().max(VIDEO_MAX_CAPTION),
+  /** 场景描述（如 "办公室工位"、"老宅院子"）；自由创作或旧任务为空 */
+  scene: z.string().max(VIDEO_MAX_SHOT_VISUAL).nullable().optional(),
+  /** 出场角色名称，必须能在任务 characters 中找到；无人物的空镜为空数组 */
+  characterNames: z.array(z.string().max(VIDEO_MAX_CHARACTER_NAME)).max(6).nullable().optional(),
+  /** 本镜头的台词 / 对白 / 旁白；无声镜头为 null */
+  dialogue: z
+    .string()
+    .max(VIDEO_MAX_CAPTION * 4)
+    .nullable()
+    .optional(),
+})
+/** 剪辑使用独立字幕轨，允许间隙，不能重叠。素材顺序对应原镜头或单个整段。 */
+export const VideoEditSchema = z.object({
+  clipIds: z.array(z.uuid()).min(1).max(VIDEO_MAX_SHOTS),
+  captionsEnabled: z.boolean(),
+  keepAudio: z.boolean(),
+  captions: z
+    .array(VideoShotSchema.pick({ startSec: true, endSec: true, caption: true }))
+    .max(100)
+    .refine(
+      rows =>
+        rows.every(
+          (row, i) => row.startSec >= (rows[i - 1]?.endSec ?? 0) && row.endSec > row.startSec,
+        ),
+      '字幕时间需递增且不能重叠',
+    ),
+})
+export type VideoEdit = z.infer<typeof VideoEditSchema>
+export const ComposeVideoRequestSchema = VideoEditSchema.extend({ attempt: z.int().nonnegative() })
+export type ComposeVideoRequest = z.infer<typeof ComposeVideoRequestSchema>
+
+export type VideoShot = z.infer<typeof VideoShotSchema>
+
+/** 生成任务的剧情角色：设定图确认后作为参考图生视频的引导，保证跨镜头人物一致 */
+export const VideoCharacterSchema = z.object({
+  name: z.string().trim().min(1).max(VIDEO_MAX_CHARACTER_NAME),
+  /** 人设：身份、性格、关系与造型要点 */
+  persona: z.string().trim().max(VIDEO_MAX_CHARACTER_PERSONA),
+  /** 已确认的角色设定图地址；未生成时为 null */
+  imageUrl: z.string().nullable(),
+})
+export type VideoCharacter = z.infer<typeof VideoCharacterSchema>
+
+/** 创作依据：脚本采用的开场钩子与创作思路 */
+export const VideoCreativeBasisSchema = z.object({
+  hookPattern: z.string().max(VIDEO_MAX_HOOK_PATTERN),
+  rationale: z.string().max(VIDEO_MAX_CREATIVE_RATIONALE),
+})
+export type VideoCreativeBasis = z.infer<typeof VideoCreativeBasisSchema>
+
+/** 生成任务 */
+export const VideoGenerationSchema = z.object({
+  /** 镜头素材是否由 HappyWan 生成原生声音；成片保留素材原声，关闭时成片为静音 */
+  clipAudio: z.boolean(),
+  /** 成片是否烧录分镜字幕；关闭时脚本仍写字幕文字供审核，只是合成时不烧录 */
+  captionsEnabled: z.boolean(),
+  /** 镜头生成选择的画质与模型标识；null 表示沿用服务端默认 */
+  clipResolution: z.enum(VideoClipResolution).nullable().optional(),
+  clipModel: VideoClipModelIdSchema.nullable().optional(),
+  /** 多镜头逐段拆分生成还是整段一次生成 */
+  clipSplitMode: z.enum(VideoClipSplitMode),
+  /** 第一段用参考图引导还是严格使用首帧图 */
+  clipGuideMode: z.enum(VideoClipGuideMode),
+  id: z.uuid(),
+  status: z.enum(VideoGenerationStatus),
+  failedStage: z.enum(VideoGenerationStage).nullable(),
+  error: z.string().nullable(),
+  inputText: z.string().nullable(),
+  /** 用户自备的剧本文本；有值时脚本步骤只拆分镜，不再创作剧情 */
+  userScript: z.string().nullable(),
+  /** 参考图片地址，同时作为视频首帧；没有图片时为 null */
+  imageUrl: z.string().nullable(),
+  durationSec: z.number().int(),
+  aspectRatio: z.enum(VideoAspectRatio),
+  outputLanguage: z.enum(OutputLanguage),
+  /** 画面风格：预设名称或手动填写的文字；null 表示不指定 */
+  visualStyle: z.string().nullable(),
+  /** 短剧配置；自由创作的任务为 null */
+  drama: VideoDramaOptionsSchema.nullable(),
+  /** 剧情角色列表；设定图确认后作为镜头生成的参考图 */
+  characters: z.array(VideoCharacterSchema).max(6).default([]),
+  title: z.string().nullable(),
+  imageDescription: z.string().nullable(),
+  script: z.string().nullable(),
+  shots: z.array(VideoShotSchema),
+  edit: VideoEditSchema.nullable().optional(),
+  videoPrompt: z.string().nullable(),
+  negativePrompt: z.string().nullable(),
+  scriptEngine: z.string().nullable(),
+  renderEngine: z.string().nullable(),
+  /** 发布到平台时填写的视频描述 */
+  publishCopy: z.string().nullable(),
+  /** 推荐 Hashtag，均为 #正文 格式 */
+  hashtags: z.array(z.string()),
+  /** 创作依据；旧任务或 Agent 未给出时为 null */
+  creativeBasis: VideoCreativeBasisSchema.nullable(),
+  /** bot 对当前脚本的校验与评分表 */
+  scriptReview: BotReviewSchema,
+  /** 详情中标明当前素材、分镜和提示词是否与已完成的生成前审核一致。 */
+  productionReviewCurrent: z.boolean().optional(),
+  /** 最近一次审核后已执行的定向优化，原建议保留以便继续处理其他项。 */
+  revisedTarget: z.enum(VideoRevisionTarget).optional(),
+  /** 最近一次渲染出的成片 */
+  renderId: z.uuid().nullable(),
+  videoUrl: z.string().nullable(),
+  /** 已提交的脚本或渲染次数，用于生成幂等的队列 jobId */
+  attempt: z.number().int().min(0),
+  /** 由 bot 校验自动触发的脚本修订次数 */
+  autoRevisionCount: z.number().int().min(0),
+  /** 当前选用的角色设定图已人工确认；未确认时不能生成视频 */
+  productViewsConfirmed: z.boolean(),
+  /** 脚本或渲染正在队列中执行 */
+  running: z.boolean(),
+  /** 状态显示执行中，但队列中已没有对应任务（如服务重启），可以重新提交 */
+  interrupted: z.boolean(),
+  createdAt: z.iso.datetime(),
+  updatedAt: z.iso.datetime(),
+})
+export type VideoGeneration = z.infer<typeof VideoGenerationSchema>
+
+/** 只在短剧预设下有意义的字段 */
+const DRAMA_ONLY_FIELDS = ['mood', 'narrativePerson', 'pace', 'coreConflict', 'ctaId'] as const
+
+/** 新建生成任务（multipart 表单字段；参考图片作为文件字段 image 上传；文案、剧本与图片至少提供一项） */
+export const CreateVideoGenerationRequestSchema = z
+  .object({
+    inputText: z.preprocess(
+      emptyToUndefined,
+      z.string().trim().max(VIDEO_MAX_INPUT_TEXT).optional(),
+    ),
+    /** 用户自备的剧本：提供后 Agent 只按剧本拆分镜，不再自行创作剧情 */
+    userScript: z.preprocess(
+      emptyToUndefined,
+      z.string().trim().max(VIDEO_MAX_USER_SCRIPT).optional(),
+    ),
+    durationSec: z.preprocess(
+      emptyToUndefined,
+      z.coerce
+        .number()
+        .int()
+        .min(VIDEO_DURATION_MIN_SEC)
+        .max(VIDEO_DURATION_MAX_SEC)
+        .default(VIDEO_DEFAULT_DURATION_SEC),
+    ),
+    /** 画幅不设默认：横屏与竖屏由用户按成片用途自行选择 */
+    aspectRatio: z.preprocess(emptyToUndefined, z.enum(VideoAspectRatio)),
+    outputLanguage: z.preprocess(
+      emptyToUndefined,
+      z.enum(OutputLanguage).default(DEFAULT_OUTPUT_LANGUAGE),
+    ),
+    /** 画面风格：可选 VIDEO_VISUAL_STYLE_PRESETS 中的预设，也可以手动填写；不填时不指定 */
+    visualStyle: z.preprocess(emptyToUndefined, z.string().trim().max(VIDEO_MAX_STYLE).optional()),
+    /** 默认是否生成画面原生声音；生成视频时还可以切换 */
+    clipAudio: z.preprocess(parseMultipartBoolean, z.boolean().default(false)),
+    /** 默认是否在成片中烧录字幕；生成视频时还可以切换 */
+    captionsEnabled: z.preprocess(parseMultipartBoolean, z.boolean().default(true)),
+    /** 短剧题材：选择后按题材节拍组织剧情，下列短剧选项未填时取题材默认值 */
+    genreId: z.preprocess(emptyToUndefined, z.enum(DramaGenreId).optional()),
+    mood: z.preprocess(emptyToUndefined, z.enum(DramaMood).optional()),
+    narrativePerson: z.preprocess(emptyToUndefined, z.enum(DramaNarrativePerson).optional()),
+    pace: z.preprocess(emptyToUndefined, z.enum(DramaPace).optional()),
+    coreConflict: z.preprocess(
+      emptyToUndefined,
+      z.string().trim().max(VIDEO_MAX_DRAMA_CONFLICT).optional(),
+    ),
+    ctaId: z.preprocess(emptyToUndefined, z.enum(DramaEndingCtaId).optional()),
+  })
+  .superRefine((value, ctx) => {
+    if (!value.genreId) {
+      for (const key of DRAMA_ONLY_FIELDS) {
+        if (value[key] !== undefined) {
+          ctx.addIssue({ code: 'custom', path: [key], message: '短剧选项需要先选择短剧题材' })
+        }
+      }
+    }
+    // 自备剧本时不再选题材节拍：剧本已决定剧情结构
+    if (value.userScript && value.genreId) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['genreId'],
+        message: '使用自己的剧本时不需要再选择短剧题材',
+      })
+    }
+  })
+export type CreateVideoGenerationRequest = z.infer<typeof CreateVideoGenerationRequestSchema>
+
+/** 重新生成脚本 */
+export const RegenerateVideoScriptRequestSchema = z.object({
+  revisionNote: z.string().trim().max(VIDEO_MAX_REVISION_NOTE).optional(),
+})
+export type RegenerateVideoScriptRequest = z.infer<typeof RegenerateVideoScriptRequestSchema>
+
+/** 定向修改要绑定当前任务和审核版本。分镜编号与审核意见中的 S1、S2 一致，从 1 开始。 */
+export const VideoRevisionRequestSchema = z.strictObject({
+  target: z.enum(VideoRevisionTarget),
+  attempt: z.int().nonnegative(),
+  reviewedAt: z.iso.datetime(),
+  revisionNote: z.string().trim().min(1).max(VIDEO_MAX_TARGETED_REVISION_NOTE),
+  shotNumbers: z
+    .array(z.int().min(1).max(VIDEO_MAX_SHOTS))
+    .min(1)
+    .max(VIDEO_MAX_SHOTS)
+    .refine(items => new Set(items).size === items.length, '镜头编号不能重复'),
+})
+export type VideoRevisionRequest = z.infer<typeof VideoRevisionRequestSchema>
+
+/** 渲染视频；可同时提交对脚本的修改，未提供的字段沿用当前脚本 */
+export const RenderVideoRequestSchema = z.object({
+  /** 明确重新生成的素材 id；会再次调用付费服务，其余素材继续复用 */
+  regenerateClipIds: z.array(z.uuid()).max(VIDEO_MAX_SHOTS).optional(),
+  /** 镜头生成画质与模型标识，未传时沿用任务设置；改变后新素材按新规格计费生成 */
+  clipResolution: z.enum(VideoClipResolution).optional(),
+  clipModel: VideoClipModelIdSchema.optional(),
+  /** 生成方式与引导方式，未传时沿用任务设置；首帧模式需要先上传首帧图 */
+  clipSplitMode: z.enum(VideoClipSplitMode).optional(),
+  clipGuideMode: z.enum(VideoClipGuideMode).optional(),
+  /** 是否生成原生声音，未传时沿用任务设置；改变后按新设置生成新素材（同设置的已有素材继续复用） */
+  clipAudio: z.boolean().optional(),
+  /** 是否烧录字幕，未传时沿用任务设置；只影响合成，已有镜头素材继续复用、不重新计费 */
+  captionsEnabled: z.boolean().optional(),
+  title: z.string().trim().min(1).max(VIDEO_MAX_TITLE).optional(),
+  script: z.string().trim().min(1).max(VIDEO_MAX_SCRIPT).optional(),
+  shots: z.array(VideoShotSchema).min(1).max(VIDEO_MAX_SHOTS).optional(),
+  videoPrompt: z.string().trim().min(1).max(VIDEO_MAX_PROMPT).optional(),
+  negativePrompt: z.string().trim().max(VIDEO_MAX_NEGATIVE_PROMPT).optional(),
+})
+export type RenderVideoRequest = z.infer<typeof RenderVideoRequestSchema>
+
+/** 保存待生成的脚本与镜头选项并送审，不包含付费重做指令。 */
+export const ProductionReviewRequestSchema = RenderVideoRequestSchema.omit({
+  regenerateClipIds: true,
+})
+  .extend({ attempt: z.number().int().nonnegative() })
+  .strict()
+export type ProductionReviewRequest = z.infer<typeof ProductionReviewRequestSchema>
+
+/** 修改发布文案与推荐 Hashtag；不影响脚本与成片，未提供的字段保持不变 */
+export const UpdateVideoPublishCopyRequestSchema = z
+  .object({
+    publishCopy: z.string().trim().max(VIDEO_MAX_PUBLISH_COPY).optional(),
+    hashtags: hashtagList(VIDEO_MAX_HASHTAGS).optional(),
+  })
+  .refine(value => value.publishCopy !== undefined || value.hashtags !== undefined, {
+    message: '至少修改发布文案或 Hashtag 中的一项',
+  })
+export type UpdateVideoPublishCopyRequest = z.infer<typeof UpdateVideoPublishCopyRequestSchema>
+
+/** 成片 */
+export const VideoRenderSchema = z.object({
+  id: z.uuid(),
+  source: z.enum(VideoRenderSource),
+  generationId: z.uuid().nullable(),
+  title: z.string().nullable(),
+  topic: z.string().nullable(),
+  contentType: z.string(),
+  bytes: z.number().int().min(0),
+  width: z.number().int().nullable(),
+  height: z.number().int().nullable(),
+  renderEngine: z.string().nullable(),
+  mediaUrl: z.string(),
+  ratingCount: z.number().int().min(0),
+  lastRatedAt: z.iso.datetime().nullable(),
+  createdAt: z.iso.datetime(),
+})
+export type VideoRender = z.infer<typeof VideoRenderSchema>
+
+/** 上传成片（multipart 表单字段；视频作为文件字段 file 上传，相同内容只登记一次） */
+export const UploadVideoRenderRequestSchema = z.object({
+  title: z.preprocess(emptyToUndefined, z.string().trim().max(VIDEO_MAX_RENDER_META).optional()),
+  topic: z.preprocess(emptyToUndefined, z.string().trim().max(VIDEO_MAX_RENDER_META).optional()),
+})
+export type UploadVideoRenderRequest = z.infer<typeof UploadVideoRenderRequestSchema>
+
+/** 上传结果；created=false 表示相同内容的成片已存在 */
+export const UploadVideoRenderResultSchema = z.object({
+  render: VideoRenderSchema,
+  created: z.boolean(),
+})
+export type UploadVideoRenderResult = z.infer<typeof UploadVideoRenderResultSchema>
+
+const scoreSchema = z.number().int().min(RATING_MIN_SCORE).max(RATING_MAX_SCORE)
+
+/** 5 个维度的评分，每项 1–5 的整数 */
+const VideoRatingScoresSchema = z.strictObject({
+  [RatingCriterionKey.HOOK]: scoreSchema,
+  [RatingCriterionKey.SCRIPT]: scoreSchema,
+  [RatingCriterionKey.VISUAL]: scoreSchema,
+  [RatingCriterionKey.AUDIO]: scoreSchema,
+  [RatingCriterionKey.PACING]: scoreSchema,
+})
+export type VideoRatingScores = z.infer<typeof VideoRatingScoresSchema>
+
+/** 提交评分；同一评分人对同一成片只保留一条，再次提交会覆盖 */
+export const UpsertVideoRatingRequestSchema = z.object({
+  renderId: z.uuid(),
+  scores: VideoRatingScoresSchema,
+  tags: z
+    .array(z.string().trim().max(RATING_MAX_TAG_LENGTH))
+    .default([])
+    .transform(tags => [...new Set(tags.filter(Boolean))])
+    .pipe(z.array(z.string()).max(RATING_MAX_TAGS)),
+  comment: z
+    .string()
+    .trim()
+    .max(RATING_MAX_COMMENT)
+    .optional()
+    .transform(v => v || undefined),
+  raterId: z.string().trim().min(1).max(RATING_MAX_RATER_ID).default(RATING_DEFAULT_RATER_ID),
+})
+export type UpsertVideoRatingRequest = z.infer<typeof UpsertVideoRatingRequestSchema>
+
+/** 评分记录 */
+export const VideoRatingSchema = z.object({
+  id: z.uuid(),
+  renderId: z.uuid(),
+  raterId: z.string(),
+  scores: VideoRatingScoresSchema,
+  tags: z.array(z.string()),
+  comment: z.string().nullable(),
+  createdAt: z.iso.datetime(),
+  updatedAt: z.iso.datetime(),
+})
+export type VideoRating = z.infer<typeof VideoRatingSchema>
+
+/** 提交评分结果；created=false 表示覆盖了该评分人已有的评分 */
+export const UpsertVideoRatingResultSchema = z.object({
+  rating: VideoRatingSchema,
+  created: z.boolean(),
+})
+export type UpsertVideoRatingResult = z.infer<typeof UpsertVideoRatingResultSchema>
+
+/** 评分列表查询 */
+export const VideoRatingListQuerySchema = PaginationQuerySchema.extend({
+  renderId: z.uuid().optional(),
+  raterId: z.string().trim().min(1).max(RATING_MAX_RATER_ID).optional(),
+})
+export type VideoRatingListQuery = z.infer<typeof VideoRatingListQuerySchema>
+
+/** 评分汇总查询：按成片和/或时间范围（按评分创建时间）过滤 */
+export const VideoRatingSummaryQuerySchema = z
+  .object({
+    renderId: z.uuid().optional(),
+    since: z.iso.datetime({ offset: true }).optional(),
+    until: z.iso.datetime({ offset: true }).optional(),
+    limit: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(RATING_SUMMARY_MAX_LIMIT)
+      .default(RATING_SUMMARY_DEFAULT_LIMIT),
+  })
+  .refine(q => !q.since || !q.until || Date.parse(q.since) <= Date.parse(q.until), {
+    message: 'since 不能晚于 until',
+    path: ['since'],
+  })
+export type VideoRatingSummaryQuery = z.infer<typeof VideoRatingSummaryQuerySchema>
+
+const criterionHighlightSchema = z.object({
+  key: z.enum(RatingCriterionKey),
+  label: z.string(),
+  average: z.number(),
+})
+
+/** 评分汇总：各维度均分与分布、最强与最弱维度、高频标签、近期评语 */
+export const VideoRatingSummarySchema = z.object({
+  render: z
+    .object({ id: z.uuid(), title: z.string().nullable(), topic: z.string().nullable() })
+    .nullable(),
+  count: z.number().int().min(0),
+  criteria: z.array(
+    z.object({
+      key: z.enum(RatingCriterionKey),
+      label: z.string(),
+      count: z.number().int().min(0),
+      average: z.number().nullable(),
+      /** 1–5 分各自的评分次数 */
+      distribution: z.record(z.enum(['1', '2', '3', '4', '5']), z.number().int().min(0)),
+    }),
+  ),
+  weakest: criterionHighlightSchema.nullable(),
+  strongest: criterionHighlightSchema.nullable(),
+  topTags: z.array(z.object({ tag: z.string(), count: z.number().int().min(1) })),
+  recentComments: z.array(z.object({ comment: z.string(), createdAt: z.iso.datetime() })),
+})
+export type VideoRatingSummary = z.infer<typeof VideoRatingSummarySchema>
+
+/** 模型设置在运行信息中的摘要：生效值、来源、可选引擎与镜头模型目录 */
+export const VideoStudioModelSummarySchema = z.object({
+  /** 全局默认的本机执行引擎 */
+  defaultEngine: z.enum(AgentEngineId),
+  /** 各环节实际生效的引擎（已按「跟随默认」解析） */
+  effectiveEngines: z.object({
+    [ModelSettingCapability.VIDEO_SCRIPT]: z.enum(AgentEngineId),
+    [ModelSettingCapability.VIDEO_ANALYSIS]: z.enum(AgentEngineId),
+    [ModelSettingCapability.PRODUCT_VIEWS]: z.enum(AgentEngineId),
+  }),
+  /** 每一项配置的实际来源 */
+  sources: ModelSettingSourceMapSchema,
+  /** 可选的本机执行引擎 */
+  engineOptions: z.array(z.object({ id: z.enum(AgentEngineId), label: z.string() })),
+  /** 自定义大模型是否启用及其模型名 */
+  customModel: z.object({
+    enabled: z.boolean(),
+    model: z.string().nullable(),
+    hasApiKey: z.boolean(),
+  }),
+  /** 镜头模型目录，含每个模型支持的画质 */
+  clipModels: z.array(VideoClipModelEntrySchema),
+  defaultClipModel: VideoClipModelIdSchema,
+  defaultClipResolution: z.enum(VideoClipResolution),
+})
+export type VideoStudioModelSummary = z.infer<typeof VideoStudioModelSummarySchema>
+
+/** 视频工作室运行信息：当前使用的脚本与渲染引擎，以及模型设置的实际生效情况 */
+export const VideoStudioMetaSchema = z.object({
+  /** 镜头生成引擎及其默认画质与模型；未配置时为 null */
+  clipEngine: z
+    .object({
+      id: z.string(),
+      label: z.string(),
+      defaultResolution: z.enum(VideoClipResolution).optional(),
+      defaultModel: VideoClipModelIdSchema.optional(),
+    })
+    .nullable()
+    .optional(),
+  scriptEngine: z.object({ id: z.string(), label: z.string() }),
+  renderEngine: z.object({ id: z.string(), label: z.string() }),
+  /** 模型设置的实际生效值与来源 */
+  models: VideoStudioModelSummarySchema,
+})
+export type VideoStudioMeta = z.infer<typeof VideoStudioMetaSchema>

@@ -1,0 +1,51 @@
+schema: spec-driven
+
+# Project context (optional)
+# Add only constraints that should guide OpenSpec artifacts and workflows.
+# Include constraints an agent cannot infer by reading the code.
+# Keep general project documentation and discoverable codebase facts out.
+context: |
+  KnowFrame 是单用户、本机运行的短剧与个人短片制作平台，不做多租户、不做登录鉴权，接口一律免鉴权。
+  后端只有一个业务模块 video（apps/server/src/modules/video），新增业务模块前必须先与使用者确认，不要自行拆分。
+  外部能力（Agent、bot 校验、镜头生成、存储、视频下载）一律通过 apps/server/src/integrations 的
+  「接口 + 注入 token + mock 适配器」接入；业务模块禁止直接引用厂商 SDK 或直接发起外部 HTTP 请求。
+  每个接入能力都必须有确定性输出的 mock 适配器，保证本机无外部服务时可离线运行与测试。
+  数据库表结构只通过 TypeORM 迁移变更，任何环境都不开启 synchronize；修改实体后必须生成迁移并人工检查外键与默认值。
+  长耗时操作（写脚本、生成镜头、合成、生图、分析）必须异步执行：确定性 jobId 幂等 + attempt/版本号条件更新，
+  先提交状态再投递队列，事务内改状态时必须等事务提交后再投递。
+  响应结构统一为 { code, msg, data, requestId }，错误统一为
+  { code, errorCode, msg, data, details?, requestId, timestamp, path }；
+  业务错误抛 BusinessException 并使用 shared 中定义的 ErrorCode。
+  前后端契约只定义在 packages/shared（Zod schema + as const 枚举），两端都不得手写重复类型或魔法字符串。
+  所有源码文件第一行必须是中文文件头注释（@file 说明是什么，@description 说明职责、边界与不变量）。
+  开发与运行环境是 Windows：FFmpeg/ffprobe 通过 apps/server/.env 的绝对路径配置，外部命令一律用参数数组调用，
+  禁止拼接命令字符串；路径中可能出现中文与空格。
+  代码风格由 Prettier 与 ESLint 决定；提交前必须通过 pnpm lint、pnpm typecheck、pnpm test、pnpm build。
+  新功能与缺陷修复都要有测试覆盖；异步流程至少覆盖正常完成、步骤失败后重试、重试耗尽后标记失败。
+
+# Per-artifact rules (optional)
+# Add custom rules for specific artifacts.
+rules:
+  proposal:
+    - 所有产物用简体中文书写
+    - 明确写出本次改动是否涉及 packages/shared 契约变更，以及是否需要数据库迁移
+    - 明确写出对现有规格的影响（新增、修改、删除哪些 Requirement）
+  specs:
+    - 每个 Requirement 必须至少有一个 Scenario
+    - 需求描述使用「SHALL / SHALL NOT」表达约束，不使用「应该」「尽量」
+  tasks:
+    - 涉及契约变更时，先改 packages/shared，再改后端，最后改前端
+    - 涉及数据库变更时，把「生成迁移并人工检查外键与默认值」单独列为一项任务
+    - 最后一个任务固定为「跑通 pnpm lint / typecheck / test / build」
+
+# Per-operation guidance (optional)
+# Add advisory guidance for how apply and archive work should be conducted.
+operations:
+  apply:
+    guidance:
+      - 实现前先确认改动落在哪个规格的哪条 Requirement 上，不要扩散到规格未覆盖的范围
+      - 每完成一组任务就更新对应规格，不要攒到最后一次性补
+  archive:
+    guidance:
+      - 归档前确认 openspec validate --specs 全部通过
+      - 归档时把规格变更同步到 README.md 与 apps/server/src/modules/video/README.md
