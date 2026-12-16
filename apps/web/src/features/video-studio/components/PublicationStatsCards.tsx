@@ -15,6 +15,11 @@ export function PublicationStatsCards({
   loading: boolean
 }): React.JSX.Element {
   const interactions = stats ? stats.likes + stats.comments + stats.shares + stats.saves : undefined
+  // 数字统一等宽显示，卡片并排时小数位不会左右跳动
+  const valueStyle: React.CSSProperties = {
+    fontVariantNumeric: 'tabular-nums',
+    letterSpacing: '-0.015em',
+  }
   const items = [
     {
       title: '发布登记',
@@ -38,7 +43,7 @@ export function PublicationStatsCards({
       {items.map(item => (
         <Col key={item.title} xs={12} md={8} xl={4}>
           <Card size="small" loading={loading && !stats} style={{ height: '100%' }}>
-            <Statistic title={item.title} value={item.value ?? '—'} />
+            <Statistic title={item.title} value={item.value ?? '—'} valueStyle={valueStyle} />
             {item.extra && (
               <Typography.Text type="secondary" style={{ fontSize: 12 }}>
                 {item.extra}

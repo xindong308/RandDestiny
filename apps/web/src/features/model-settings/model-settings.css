@@ -141,67 +141,12 @@
   padding: 18px;
 }
 
-.model-default-row {
-  display: flex;
-  align-items: flex-start;
-  gap: 12px;
-  flex-wrap: wrap;
-  padding: 14px 16px;
-  border: 1px solid var(--ms-line);
-  border-radius: 11px;
-  background: #fbfcfe;
-}
-.model-engine-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
-  gap: 14px;
-  margin-top: 14px;
-}
-.model-engine-tile {
-  padding: 14px 16px;
-  border: 1px solid var(--ms-line);
-  border-radius: 11px;
-  background: #ffffff;
-  transition:
-    border-color 0.15s ease,
-    box-shadow 0.15s ease;
-}
-.model-engine-tile:hover {
-  border-color: #b9cdf5;
-  box-shadow: 0 8px 22px -20px rgba(37, 94, 232, 0.45);
-}
-.model-tile-head {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 10px;
-}
-.model-tile-label {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--ms-ink);
-}
-.model-select {
-  width: 100%;
-}
-.model-field {
-  margin-top: 14px;
-}
-.model-field:first-child {
-  margin-top: 0;
-}
 .model-field-label {
   display: block;
   font-size: 13px;
   font-weight: 500;
   color: var(--ms-ink);
   margin-bottom: 4px;
-}
-.model-field-extra {
-  display: block;
-  font-size: 12px;
-  color: var(--ms-muted);
-  margin-top: 4px;
 }
 .model-hint {
   display: block;
@@ -254,13 +199,6 @@
   }
 }
 @media (max-width: 520px) {
-  .model-engine-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .model-default-row {
-    flex-direction: column;
-    gap: 8px;
-  }
   .model-section-body {
     padding: 14px;
   }

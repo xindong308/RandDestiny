@@ -1,6 +1,6 @@
 /**
- * @file 重新生成设定图弹窗
- * @description 填写可选的修改意见后重新生成全部角色的设定图；本机生图耗时较长（每个角色数分钟），提交后由设定图面板轮询进度。
+ * @file 生成设定图弹窗
+ * @description 为缺图角色或指定角色填写可选的修改意见后生成设定图；云端图像模型每个角色耗时较长，提交后由设定图面板轮询进度。
  */
 import { PRODUCT_VIEW_MAX_NOTE } from '@knowframe/shared'
 import { Input, Modal, Typography } from 'antd'
@@ -8,6 +8,7 @@ import { useState } from 'react'
 
 interface RegenerateViewsModalProps {
   open: boolean
+  title: string
   submitting: boolean
   onSubmit: (note: string) => void
   onClose: () => void
@@ -15,6 +16,7 @@ interface RegenerateViewsModalProps {
 
 export function RegenerateViewsModal({
   open,
+  title,
   submitting,
   onSubmit,
   onClose,
@@ -23,7 +25,7 @@ export function RegenerateViewsModal({
   return (
     <Modal
       open={open}
-      title="重新生成全部角色设定图"
+      title={title}
       okText="开始生成"
       cancelText="取消"
       confirmLoading={submitting}
@@ -33,8 +35,7 @@ export function RegenerateViewsModal({
       onCancel={onClose}
     >
       <Typography.Paragraph type="secondary">
-        由本机 Agent
-        逐个角色生成外观设定图（按角色人设画单人立绘），通常每个角色需要几分钟。完成后新图会自动选用，旧图保留在历史版本中，需要重新确认设定图。
+        由模型设置中的图像模型按角色人设画单人设定图，通常每个角色需要几分钟。完成后新图会自动选用，旧图保留在历史版本中，需要重新确认设定图。
       </Typography.Paragraph>
       <Input.TextArea
         rows={3}

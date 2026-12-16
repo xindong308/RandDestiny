@@ -1,11 +1,16 @@
 /**
  * @file 镜头生成选项与进度
- * @description 从模型设置目录选择镜头模型，并按所选模型过滤画质；同时选择生成方式、引导方式与素材原声，展示生成进度和付费重做选项。
+ * @description 从模型设置目录选择镜头模型，并按所选模型过滤画质；同时选择生成方式、引导方式与素材原声，展示生成进度、付费重做选项与「确认未生成」的人工处置入口。
  */
-import type { VideoClipResolution, VideoGeneration, VideoStudioMeta } from '@knowframe/shared'
-import { Alert, Flex, Select, Skeleton, Typography } from 'antd'
+import type {
+  VideoClip,
+  VideoClipResolution,
+  VideoGeneration,
+  VideoStudioMeta,
+} from '@knowframe/shared'
+import { Alert, App, Flex, Select, Skeleton, Typography } from 'antd'
 import { getErrorMessage } from '@/lib/request'
-import { useVideoClips } from '../api/video-studio.api'
+import { useAbandonVideoClip, useVideoClips } from '../api/video-studio.api'
 import {
   changeClipModel,
   type ClipModes,
@@ -47,6 +52,16 @@ export function ClipGenerationOptions(props: Props): React.JSX.Element {
     generation.running,
     generation.attempt,
   )
+  const { message } = App.useApp()
+  const abandon = useAbandonVideoClip(generation.id)
+  const handleAbandon = async (clip: VideoClip): Promise<void> => {
+    try {
+      await abandon.mutateAsync(clip.id)
+      message.success('已标记为未生成，可以重新生成这个镜头')
+    } catch (failure) {
+      message.error(`处置失败：${getErrorMessage(failure)}`)
+    }
+  }
   const notice = describeClipEngine(audio)
   return (
     <Flex vertical gap={12} style={{ marginBottom: 16 }}>
@@ -108,6 +123,8 @@ export function ClipGenerationOptions(props: Props): React.JSX.Element {
           selected={selected}
           selectionDisabled={disabled || !props.reviewed}
           onSelectionChange={onSelectionChange}
+          onAbandon={clip => void handleAbandon(clip)}
+          abandoningId={abandon.isPending ? abandon.variables : undefined}
         />
       ) : null}
     </Flex>

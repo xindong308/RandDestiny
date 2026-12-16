@@ -27,10 +27,14 @@
   gap: 7px;
   padding: 7px 9px;
   color: inherit;
-  border-radius: 7px;
+  border-radius: 8px;
   white-space: nowrap;
   font-size: 13px;
   font-weight: 500;
+  transition:
+    background-color 0.16s ease,
+    color 0.16s ease,
+    box-shadow 0.16s ease;
 }
 .video-step-number {
   justify-content: center;
@@ -42,15 +46,22 @@
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   box-sizing: border-box;
+  transition:
+    background-color 0.16s ease,
+    border-color 0.16s ease;
 }
+/* 当前步骤整体加浅蓝底，比只实心序号更容易一眼定位 */
 .video-step[aria-current] {
-  color: #164bbf;
+  color: #1747b8;
   font-weight: 600;
+  background: #e9f0ff;
+  box-shadow: inset 0 0 0 1px rgba(37, 94, 232, 0.16);
 }
 .video-step[aria-current] .video-step-number {
   background: #255ee8;
   border-color: #255ee8;
   color: white;
+  box-shadow: 0 4px 10px -6px rgba(37, 94, 232, 0.9);
 }
 a.video-step:hover,
 a.video-step:focus-visible {
@@ -111,9 +122,12 @@ a.video-step:focus-visible {
   margin-top: 16px;
   padding: 12px 16px;
   border: 1px solid #e3e8f0;
-  background: white;
-  border-radius: 10px;
-  box-shadow: 0 -4px 16px #23385608;
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: saturate(1.2) blur(8px);
+  border-radius: 12px;
+  box-shadow:
+    0 1px 2px rgba(20, 41, 74, 0.04),
+    0 -10px 26px -24px rgba(20, 41, 74, 0.4);
 }
 .video-generation-editor .video-submit-bar {
   position: static;
@@ -165,8 +179,12 @@ a.video-step:focus-visible {
 }
 .video-cue {
   padding: 10px;
-  border: 1px solid #e3e8f0;
-  border-radius: 8px;
+  border: 1px solid #e6ebf3;
+  border-radius: 10px;
+  background: #ffffff;
+  transition:
+    background-color 0.16s ease,
+    border-color 0.16s ease;
 }
 .video-cue:focus-within {
   background: #f6f9ff;

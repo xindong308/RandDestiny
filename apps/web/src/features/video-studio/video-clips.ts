@@ -1,11 +1,10 @@
 /**
  * @file 镜头素材展示规则
- * @description 镜头规格与模型选项来自模型设置目录（meta.models.clipModels，自定义模型也在其中），按模型过滤可选画质；另有付费确认与素材状态展示，生成参数不携带剪辑选项。
+ * @description 镜头规格与模型选项来自模型设置目录（meta.models.clipModels，自定义模型也在其中），按模型过滤可选画质；另有付费确认与素材状态展示，生成参数不携带剪辑选项，没有可用模型时不发送空模型标识。
  */
 import {
   type RenderVideoRequest,
   VideoClipGuideMode,
-  VideoClipModel,
   VideoClipResolution,
   type VideoClipSplitMode,
   VideoClipStatus,
@@ -39,8 +38,9 @@ export const CLIP_RESOLUTION_OPTIONS = Object.values(VideoClipResolution).map(va
 /** 镜头模型目录来自模型设置；目录为空时不做限制 */
 export type ClipModelCatalog = VideoStudioMeta['models']['clipModels']
 
-/** 目录里没有该模型时退回标识本身，保证历史任务仍能显示 */
-export function clipModelLabel(models: ClipModelCatalog | undefined, id: string): string {
+/** 目录里没有该模型时退回标识本身；旧快照没有模型标识时显示未记录 */
+export function clipModelLabel(models: ClipModelCatalog | undefined, id: string | null): string {
+  if (!id) return '未记录模型'
   return models?.find(model => model.id === id)?.label ?? id
 }
 
@@ -97,7 +97,7 @@ export function initialClipSpec(
   models: VideoStudioMeta['models'] | null | undefined,
 ): ClipSpec {
   const fallback: ClipSpec = {
-    model: models?.defaultClipModel ?? VideoClipModel.HAPPYWAN,
+    model: models?.defaultClipModel ?? models?.clipModels[0]?.id ?? '',
     resolution: models?.defaultClipResolution ?? VideoClipResolution.P720,
   }
   return coerceSpec(
@@ -213,10 +213,12 @@ export function buildClipRenderFields(
   | 'clipGuideMode'
   | 'clipAudio'
 > {
+  const model = input.spec.model.trim()
   return {
     regenerateClipIds: input.regenerateClipIds,
     clipResolution: input.spec.resolution,
-    clipModel: input.spec.model,
+    // 空串不是合法的模型标识，没有可用模型时不发送，由服务端沿用任务设置
+    ...(model ? { clipModel: model } : {}),
     clipSplitMode: input.modes.splitMode,
     clipGuideMode: effectiveGuideMode(input.modes.guideMode, input.hasFirstFrame),
     clipAudio: input.audio,

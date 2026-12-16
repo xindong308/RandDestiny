@@ -1,36 +1,28 @@
 /**
  * @file 模型设置表单面板
- * @description 持有整份模型设置的表单状态并组合概览、引擎、自定义模型 key 与镜头模型目录。顶部概览展示当前生效值；保存时带上版本号，版本冲突时提示刷新；测试连接只用当前表单值，不写库。任何改动都先落在内存表单，保存成功后才生效。
+ * @description 持有整份模型设置的表单状态并组合模型列表与环节默认模型。保存时带上版本号，版本冲突时提示刷新；测试连接只用当前条目的表单值，不写库。任何改动都先落在内存表单，保存成功后才生效。
  */
-import {
-  CustomModelCapability,
-  isHttpUrl,
-  ModelConnectionTarget,
-  ModelSettingCapability,
-  type ModelSettingsView,
-} from '@knowframe/shared'
+import { ModelKind, ModelSettingCapability, type ModelSettingsView } from '@knowframe/shared'
 import { Alert, App, Button, Typography } from 'antd'
+import { useQueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { formatDateTime } from '@/lib/format'
 import { ApiError, getErrorMessage } from '@/lib/request'
-import { useSaveModelSettings, useTestModelConnection } from '../api/model-settings.api'
 import {
-  appendClipModel,
+  modelSettingsKeys,
+  useSaveModelSettings,
+  useTestModelConnection,
+} from '../api/model-settings.api'
+import {
   buildUpdateRequest,
-  CUSTOM_MODEL_OPTION,
-  type CustomModelFormValues,
-  describeApiKeyState,
-  describeEngineChoice,
-  engineLabel,
-  engineOfOption,
   findFormProblem,
+  keyReuseFields,
+  type ModelFormValues,
   type ModelSettingsFormValues,
-  removeClipModel,
   toFormValues,
 } from '../model-settings-form'
-import { ClipModelCatalogCard } from './ClipModelCatalogCard'
-import { CustomModelCard } from './CustomModelCard'
-import { EngineSettingsCard } from './EngineSettingsCard'
+import { ModelCatalogCard } from './ModelCatalogCard'
+import { ModelDefaultsCard } from './ModelDefaultsCard'
 import '../model-settings.css'
 
 interface ModelSettingsPanelProps {
@@ -46,69 +38,64 @@ function HeroStat({ label, value }: { label: string; value: React.ReactNode }): 
   )
 }
 
+function modelLabel(values: ModelSettingsFormValues, id: string | null): string {
+  if (!id) return '未配置'
+  const model = values.models.find(item => item.id === id)
+  return model ? `${model.label}（${model.id}）` : '已删除的模型'
+}
+
+/** 删除模型后清空指向它的默认值，不影响默认画质 */
+function clearRemovedDefaults(
+  defaults: ModelSettingsFormValues['defaults'],
+  removed: Set<string>,
+): ModelSettingsFormValues['defaults'] {
+  const next = { ...defaults }
+  for (const capability of Object.values(ModelSettingCapability)) {
+    const id = next[capability]
+    if (id && removed.has(id)) next[capability] = null
+  }
+  return next
+}
+
 export function ModelSettingsPanel({ view }: ModelSettingsPanelProps): React.JSX.Element {
   const { message } = App.useApp()
+  const queryClient = useQueryClient()
   const save = useSaveModelSettings()
   const test = useTestModelConnection()
   const [values, setValues] = useState<ModelSettingsFormValues>(() => toFormValues(view))
-  const [testing, setTesting] = useState<CustomModelCapability | null>(null)
+  const [testing, setTesting] = useState<string | null>(null)
+  const [conflict, setConflict] = useState(false)
   const problem = findFormProblem(values)
 
-  const updateCustomModel = (
-    capability: CustomModelCapability,
-    patch: Partial<CustomModelFormValues>,
-  ): void =>
+  const addModel = (model: ModelFormValues): void =>
+    setValues(previous => ({ ...previous, models: [...previous.models, model] }))
+
+  const updateModel = (model: ModelFormValues): void =>
     setValues(previous => ({
       ...previous,
-      customModels: {
-        ...previous.customModels,
-        [capability]: {
-          ...(previous.customModels[capability] ?? { baseUrl: '', model: '' }),
-          ...patch,
-        },
-      },
+      models: previous.models.map(item => (item.id === model.id ? model : item)),
     }))
 
-  const handleChoiceChange = (capability: ModelSettingCapability, option: string): void => {
-    if (capability === ModelSettingCapability.PRODUCT_VIEWS) {
-      setValues(previous => ({
-        ...previous,
-        engines: { ...previous.engines, [capability]: engineOfOption(option) },
-      }))
-      return
-    }
-    const key = capability as CustomModelCapability
-    if (option === CUSTOM_MODEL_OPTION) {
-      setValues(previous => ({
-        ...previous,
-        customModels: {
-          ...previous.customModels,
-          [key]: previous.customModels[key] ?? { baseUrl: '', model: '' },
-        },
-      }))
-      return
-    }
+  const removeModel = (id: string): void =>
     setValues(previous => ({
       ...previous,
-      customModels: { ...previous.customModels, [key]: null },
-      engines: { ...previous.engines, [capability]: engineOfOption(option) },
+      models: previous.models.filter(model => model.id !== id),
+      defaults: clearRemovedDefaults(previous.defaults, new Set([id])),
     }))
-  }
 
-  const handleTest = async (capability: CustomModelCapability): Promise<void> => {
-    const custom = values.customModels[capability]
-    if (!custom) return
-    if (!custom.baseUrl.trim()) return void message.error('请先填写接口地址')
-    if (!isHttpUrl(custom.baseUrl.trim()))
-      return void message.error('接口地址需要 http:// 或 https:// 开头，且不能带用户名密码')
-    if (!custom.model.trim()) return void message.error('请先填写模型名')
-    setTesting(capability)
+  const handleTest = async (modelId: string): Promise<void> => {
+    const model = values.models.find(item => item.id === modelId)
+    if (!model) return
+    const endpoint = model.endpoint.trim()
+    if (!endpoint) return void message.error('请先填写请求地址')
+    setTesting(modelId)
     try {
       const result = await test.mutateAsync({
-        target: ModelConnectionTarget.CUSTOM_MODEL,
-        baseUrl: custom.baseUrl.trim(),
-        model: custom.model.trim(),
-        ...(values.apiKey.trim() ? { apiKey: values.apiKey.trim() } : {}),
+        apiFormat: model.apiFormat,
+        endpoint,
+        endpointMode: model.endpointMode,
+        ...keyReuseFields(model),
+        ...(model.apiKey.trim() ? { apiKey: model.apiKey.trim() } : {}),
       })
       const detail = `${result.message || '已完成探测'}，耗时 ${result.latencyMs} ms`
       if (result.ok) message.success(`连接成功：${detail}`)
@@ -124,11 +111,14 @@ export function ModelSettingsPanel({ view }: ModelSettingsPanelProps): React.JSX
     if (problem) return void message.error(problem)
     try {
       await save.mutateAsync(buildUpdateRequest(values))
+      setConflict(false)
       message.success('模型设置已保存，后续提交的任务立即生效')
     } catch (error) {
-      if (error instanceof ApiError && error.status === 409)
-        message.error('配置已被其他页面修改，请刷新后重试')
-      else message.error(`保存失败：${getErrorMessage(error)}`)
+      if (error instanceof ApiError && error.status === 409) {
+        // 不自动刷新：保留用户未保存的编辑，由用户确认后再加载最新配置
+        setConflict(true)
+        message.error('配置已被其他页面修改，请重新加载最新配置后再编辑')
+      } else message.error(`保存失败：${getErrorMessage(error)}`)
     }
   }
 
@@ -139,69 +129,69 @@ export function ModelSettingsPanel({ view }: ModelSettingsPanelProps): React.JSX
           <span className="model-hero-kicker">Model Console</span>
           <div className="model-hero-title">模型设置</div>
           <div className="model-hero-desc">
-            为脚本生成、视频分析与角色设定图选择引擎，脚本与分析还可就地下拉接入自定义大模型；保存后对后续任务立即生效。
+            所有模型都使用云端服务：每个模型自带 API
+            格式、请求地址与独立密钥，添加模型后为各环节选择默认模型。
           </div>
         </div>
         <div className="model-hero-stats">
-          <HeroStat label="全局默认引擎" value={engineLabel(values.defaultEngine)} />
           <HeroStat
             label="脚本生成"
-            value={describeEngineChoice(
-              values.engines,
-              values.customModels,
-              ModelSettingCapability.VIDEO_SCRIPT,
-              values.defaultEngine,
-            )}
+            value={modelLabel(values, values.defaults[ModelSettingCapability.VIDEO_SCRIPT])}
           />
           <HeroStat
             label="视频分析"
-            value={describeEngineChoice(
-              values.engines,
-              values.customModels,
-              ModelSettingCapability.VIDEO_ANALYSIS,
-              values.defaultEngine,
-            )}
+            value={modelLabel(values, values.defaults[ModelSettingCapability.VIDEO_ANALYSIS])}
           />
           <HeroStat
             label="角色设定图"
-            value={describeEngineChoice(
-              values.engines,
-              values.customModels,
-              ModelSettingCapability.PRODUCT_VIEWS,
-              values.defaultEngine,
-            )}
+            value={modelLabel(values, values.defaults[ModelSettingCapability.PRODUCT_VIEWS])}
+          />
+          <HeroStat
+            label="镜头生成"
+            value={modelLabel(values, values.defaults[ModelSettingCapability.CLIP_GENERATION])}
+          />
+          <HeroStat
+            label="模型类型"
+            value={`文本 ${values.models.filter(model => model.kind === ModelKind.LLM).length} · 图像 ${values.models.filter(model => model.kind === ModelKind.IMAGE).length} · 视频 ${values.models.filter(model => model.kind === ModelKind.VIDEO).length}`}
           />
         </div>
       </section>
 
-      <EngineSettingsCard
-        defaultEngine={values.defaultEngine}
-        engines={values.engines}
-        customModels={values.customModels}
-        sources={view.sources}
-        testing={testing}
-        onDefaultEngineChange={engine =>
-          setValues(previous => ({ ...previous, defaultEngine: engine }))
+      <ModelCatalogCard
+        models={values.models}
+        testingId={testing}
+        onAdd={addModel}
+        onUpdate={updateModel}
+        onRemove={removeModel}
+        onTest={id => void handleTest(id)}
+      />
+      <ModelDefaultsCard
+        models={values.models}
+        defaults={values.defaults}
+        onChange={patch =>
+          setValues(previous => ({ ...previous, defaults: { ...previous.defaults, ...patch } }))
         }
-        onChoiceChange={handleChoiceChange}
-        onCustomModelChange={updateCustomModel}
-        onTest={capability => void handleTest(capability)}
-      />
-      <CustomModelCard
-        apiKey={values.apiKey}
-        clearApiKey={values.clearApiKey}
-        hasApiKey={view.hasApiKey}
-        savedKeyState={describeApiKeyState(view)}
-        onChangeKey={apiKey => setValues(previous => ({ ...previous, apiKey }))}
-        onChangeClear={clearApiKey => setValues(previous => ({ ...previous, clearApiKey }))}
-      />
-      <ClipModelCatalogCard
-        rows={values.clipModels}
-        source={view.sources.clipModels}
-        onAdd={entry => setValues(previous => appendClipModel(previous, entry))}
-        onRemove={id => setValues(previous => removeClipModel(previous, id))}
       />
 
+      {conflict && (
+        <Alert
+          type="error"
+          showIcon
+          title="配置已被其他页面修改"
+          description="当前编辑内容仍在，重新加载会丢弃未保存的改动。"
+          action={
+            <Button
+              size="small"
+              onClick={() => {
+                void queryClient.invalidateQueries({ queryKey: modelSettingsKeys.detail })
+                setConflict(false)
+              }}
+            >
+              重新加载
+            </Button>
+          }
+        />
+      )}
       {problem && <Alert type="warning" showIcon title={problem} />}
 
       <div className="model-save-bar">

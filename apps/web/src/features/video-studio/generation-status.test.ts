@@ -70,23 +70,35 @@ const META: VideoStudioMeta = {
   scriptEngine: { id: 'agy', label: 'Antigravity CLI' },
   renderEngine: { id: 'mock', label: '本地模拟' },
   models: {
-    defaultEngine: 'agy',
-    effectiveEngines: { 'video-script': 'agy', 'video-analysis': 'agy', 'product-views': 'agy' },
-    sources: {
-      defaultEngine: 'default',
-      'video-script': 'default',
-      'video-analysis': 'default',
-      'product-views': 'default',
-      clipModels: 'default',
+    scriptModel: {
+      id: 'gpt-4o-mini',
+      label: 'GPT-4o mini',
+      model: 'gpt-4o-mini',
+      apiFormat: 'openai-chat-completions',
     },
-    engineOptions: [{ id: 'agy', label: 'agy（Antigravity）' }],
-    customModel: { enabled: false, model: null, hasApiKey: false },
+    analysisModel: null,
+    productViewModel: null,
     clipModels: [
-      { id: 'happywan', label: 'HappyWan', resolutions: ['480P', '720P', '1080P'] },
-      { id: 'happywan-prime', label: 'HappyWan Prime', resolutions: ['720P', '1080P'] },
+      {
+        id: 'wan-r2v',
+        label: '万相参考生视频',
+        model: 'wan2.7-r2v',
+        apiFormat: 'dashscope-video',
+        resolutions: ['720P', '1080P'],
+        maxDurationSec: 15,
+        maxReferenceImages: 5,
+        supportsFirstFrame: true,
+        supportsAudio: false,
+      },
     ],
-    defaultClipModel: 'happywan',
+    defaultClipModel: 'wan-r2v',
     defaultClipResolution: '720P',
+    configured: {
+      'video-script': true,
+      'video-analysis': false,
+      'product-views': false,
+      'clip-generation': true,
+    },
   },
 }
 

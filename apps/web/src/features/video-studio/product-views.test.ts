@@ -1,6 +1,6 @@
 /**
  * @file 角色设定图展示规则测试
- * @description 覆盖按角色分组的最新版本与可回选版本、确认条件与原因（任一角色缺图、全部确认）、轮询判断、生成开始时间与等待时长文案，以及上传图片校验与表单构造（带角色名）。
+ * @description 覆盖按角色分组的最新版本与可回选版本、缺图角色清单、确认条件与原因（任一角色缺图、全部确认）、轮询判断、生成开始时间与等待时长文案，以及上传图片校验与表单构造（带角色名）。
  */
 import type { ProductViewCharacter, ProductViewItem, ProductViewSet } from '@knowframe/shared'
 import { VIDEO_MAX_IMAGE_BYTES } from '@knowframe/shared'
@@ -11,6 +11,7 @@ import {
   formatWaited,
   isCharacterGenerating,
   latestAttempt,
+  missingCharacters,
   runningSince,
   selectableVersions,
   shouldPollProductViews,
@@ -82,13 +83,29 @@ describe('checkConfirmable', () => {
     const missing = character('陈默', [])
     expect(
       checkConfirmable({ ...SET, characters: [character('林小满', [sheet]), missing] }),
-    ).toEqual({ ok: false, reason: '还有角色没有可确认的设定图' })
+    ).toEqual({ ok: false, reason: '还缺 1 个角色的设定图：陈默' })
     const noImage = character('林小满', [item('3', { imageUrl: null })])
     expect(checkConfirmable({ ...SET, characters: [noImage] })).toMatchObject({ ok: false })
     expect(checkConfirmable({ ...SET, confirmed: true })).toEqual({
       ok: false,
       reason: '全部角色设定图已确认',
     })
+  })
+})
+
+describe('missingCharacters', () => {
+  it('只列出还没有可用设定图的角色，保持脚本中的顺序', () => {
+    expect(missingCharacters(SET)).toEqual([])
+    expect(
+      missingCharacters({
+        ...SET,
+        characters: [
+          character('陈默', []),
+          character('林小满', [sheet]),
+          character('周野', [item('4', { imageUrl: null })]),
+        ],
+      }),
+    ).toEqual(['陈默', '周野'])
   })
 })
 
@@ -111,12 +128,13 @@ describe('shouldPollProductViews', () => {
 })
 
 describe('isCharacterGenerating', () => {
-  it('任务执行中或该角色最新版本未完成时生成中', () => {
+  it('只看该角色最新版本，整轮生成中不影响已完成的角色卡片', () => {
     const pending = item('6', { status: 'pending', imageUrl: null })
     expect(isCharacterGenerating(SET, character('林小满', [pending]))).toBe(true)
     expect(isCharacterGenerating(SET, character('林小满', [sheet]))).toBe(false)
+    // 整轮进度由 set.running 在页面顶部提示，不再给每个角色都标记生成中
     expect(isCharacterGenerating({ ...SET, running: true }, character('林小满', [sheet]))).toBe(
-      true,
+      false,
     )
   })
 })

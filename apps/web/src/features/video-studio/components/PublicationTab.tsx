@@ -167,6 +167,12 @@ export function PublicationTab({
   const [page, setPage] = useState(1)
   const [platform, setPlatform] = useState<PublishPlatform>()
   const [sort, setSort] = useState<VideoPublicationSort>(VideoPublicationSort.RECENT)
+  // 只看某条成片时列表范围变小，回到第一页，避免停在超出新列表的页码
+  const [filteredRenderId, setFilteredRenderId] = useState(renderId)
+  if (filteredRenderId !== renderId) {
+    setFilteredRenderId(renderId)
+    setPage(1)
+  }
   const filters: PublicationFilters = { platform, renderId }
   const list = useVideoPublications({ ...filters, sort, page, pageSize: PAGE_SIZE })
   const stats = useVideoPublicationStats(filters)

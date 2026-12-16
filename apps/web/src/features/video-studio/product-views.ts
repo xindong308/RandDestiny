@@ -1,6 +1,6 @@
 /**
  * @file 角色设定图展示规则
- * @description 角色设定图（每个剧情角色一张外观设定图）按角色分组的版本状态标签、每组最新一次生成、可回选的历史版本、能否确认与不能确认的原因、是否需要轮询、本次生成的开始时间与已等待时长文案，以及人工上传图片的前端校验与请求体构造（参考图上传共用同一校验）。纯函数，便于单测。
+ * @description 角色设定图（每个剧情角色一张外观设定图）按角色分组的版本状态标签、每组最新一次生成、可回选的历史版本、还没有设定图的角色、能否确认与不能确认的原因、是否需要轮询、本次生成的开始时间与已等待时长文案，以及人工上传图片的前端校验与请求体构造（参考图上传共用同一校验）。纯函数，便于单测。
  */
 import {
   type ProductViewCharacter,
@@ -35,11 +35,19 @@ export function selectableVersions(character: ProductViewCharacter): ProductView
 
 export type ConfirmCheck = { ok: true } | { ok: false; reason: string }
 
+/** 还没有可用设定图的角色名，按脚本中的角色顺序 */
+export function missingCharacters(set: ProductViewSet): string[] {
+  return set.characters
+    .filter(character => !character.current?.imageUrl)
+    .map(character => character.characterName)
+}
+
 export function checkConfirmable(set: ProductViewSet): ConfirmCheck {
   if (set.running) return { ok: false, reason: '设定图生成中，完成后再确认' }
   if (set.characters.length === 0) return { ok: false, reason: '脚本还没有产出角色' }
-  if (!set.characters.every(character => character.current?.imageUrl)) {
-    return { ok: false, reason: '还有角色没有可确认的设定图' }
+  const missing = missingCharacters(set)
+  if (missing.length > 0) {
+    return { ok: false, reason: `还缺 ${missing.length} 个角色的设定图：${missing.join('、')}` }
   }
   if (set.confirmed) return { ok: false, reason: '全部角色设定图已确认' }
   return { ok: true }
@@ -64,16 +72,14 @@ export function runningSince(set: ProductViewSet | undefined): string | undefine
     .sort()[0]
 }
 
-/** 任一角色是否正在排队或生成（用于在卡片上展示进度） */
+/** 该角色是否正在排队或生成（用于在卡片上展示进度）；只看该角色最新版本，整轮进度由 set.running 在页面顶部提示 */
 export function isCharacterGenerating(
-  set: ProductViewSet,
+  _set: ProductViewSet,
   character: ProductViewCharacter,
 ): boolean {
   const latest = latestAttempt(character)
   return (
-    set.running ||
-    latest?.status === ProductViewStatus.PENDING ||
-    latest?.status === ProductViewStatus.RUNNING
+    latest?.status === ProductViewStatus.PENDING || latest?.status === ProductViewStatus.RUNNING
   )
 }
 

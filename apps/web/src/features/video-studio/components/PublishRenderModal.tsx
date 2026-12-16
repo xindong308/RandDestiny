@@ -1,18 +1,18 @@
 /**
  * @file 发布登记对话框
- * @description 用户把成片手动发布到平台后，在这里登记：选择投放位置（按平台分组，已登记的位置不能再登记）、填写平台视频链接与实际发布时间，编辑发布文案与 Hashtag（默认取生成任务的发布文案与推荐 Hashtag）后提交登记；可跳转到“发布与数据”页填报播放数据。
+ * @description 用户把成片手动发布到平台后，在这里登记：单选一个投放位置（按平台分组，已登记的位置不能再选）、填写平台视频链接与实际发布时间，编辑发布文案与 Hashtag（默认取生成任务的发布文案与推荐 Hashtag）后提交登记；可跳转到“发布与数据”页填报播放数据。同一成片要登记多个平台需分别登记。
  */
 import { VIDEO_MAX_PUBLISH_COPY, type VideoGeneration } from '@knowframe/shared'
 import {
   Alert,
   App,
   Button,
-  Checkbox,
   DatePicker,
   Flex,
   Form,
   Input,
   Modal,
+  Radio,
   Select,
   Spin,
   Tag,
@@ -114,7 +114,7 @@ function PublishForm({
         label="投放位置"
         rules={[{ required: true, message: '请选择投放位置' }]}
       >
-        <Checkbox.Group style={{ width: '100%' }}>
+        <Radio.Group style={{ width: '100%' }}>
           <Flex vertical gap={8} style={{ width: '100%' }}>
             {groups.map(group => (
               <Flex key={group.platform} gap={12} wrap align="center">
@@ -126,20 +126,20 @@ function PublishForm({
                     ? publicationStatusBadge(choice.existing)
                     : undefined
                   return (
-                    <Checkbox key={choice.value} value={choice.value} disabled={choice.disabled}>
+                    <Radio key={choice.value} value={choice.value} disabled={choice.disabled}>
                       {choice.label}
                       {badge && (
                         <Tag color={badge.color} style={{ marginInlineStart: 6 }}>
                           {badge.label}
                         </Tag>
                       )}
-                    </Checkbox>
+                    </Radio>
                   )
                 })}
               </Flex>
             ))}
           </Flex>
-        </Checkbox.Group>
+        </Radio.Group>
       </Form.Item>
       <Form.Item
         name="externalUrl"

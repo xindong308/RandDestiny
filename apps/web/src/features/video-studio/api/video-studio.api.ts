@@ -11,6 +11,7 @@ import {
   type RenderVideoRequest,
   type UpdateVideoPublishCopyRequest,
   UploadVideoRenderResultSchema,
+  type VideoClip,
   VideoGenerationSchema,
   VideoClipListSchema,
   VideoRenderSchema,
@@ -49,6 +50,25 @@ export function useVideoClips(id: string, running: boolean, attempt: number) {
     queryFn: ({ signal }) =>
       request(`/video-generations/${id}/clips`, { schema: VideoClipListSchema, signal }),
     refetchInterval: running ? POLL_INTERVAL_MS : false,
+  })
+}
+
+/** 人工确认厂商侧没有产出：把提交结果未知的素材标记为失败，返回最新素材列表 */
+export async function abandonVideoClip(id: string, clipId: string): Promise<VideoClip[]> {
+  return request(`/video-generations/${id}/clips/${clipId}/abandon`, {
+    method: 'POST',
+    schema: VideoClipListSchema,
+  })
+}
+
+/** 处置结果未知的素材，成功后刷新镜头进度 */
+export function useAbandonVideoClip(id: string) {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (clipId: string) => abandonVideoClip(id, clipId),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['video-clips', id] })
+    },
   })
 }
 

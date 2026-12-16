@@ -1,6 +1,6 @@
 /**
  * @file 角色设定图接口与 Query hooks
- * @description 封装生成任务下角色设定图（按角色分组）的查询（生成中自动轮询）、生成 / 重新生成（附修改意见，为全部角色生成）、按角色人工上传替换、切换历史版本与确认请求；生成结束或确认后刷新生成任务，使“生成视频”按钮的可用状态同步。
+ * @description 封装生成任务下角色设定图（按角色分组）的查询（生成中自动轮询）、为缺图或指定角色生成 / 重新生成（附修改意见）、按角色人工上传、切换历史版本与确认请求；生成结束或确认后刷新生成任务，使“生成视频”按钮的可用状态同步。
  */
 import {
   type GenerateProductViewsRequest,
@@ -21,7 +21,7 @@ export const productViewKeys = {
 
 const path = (generationId: string): string => `/video-generations/${generationId}/product-views`
 
-/** generationRunning：脚本仍在生成时也轮询，脚本完成后服务端会自动开始生成设定图 */
+/** generationRunning：脚本仍在生成时也轮询，脚本完成后由用户选择上传或生成设定图 */
 export function useProductViews(generationId: string | undefined, generationRunning: boolean) {
   const queryClient = useQueryClient()
   const query = useQuery({

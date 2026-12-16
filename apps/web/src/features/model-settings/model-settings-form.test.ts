@@ -1,292 +1,231 @@
 /**
  * @file 模型设置表单转换测试
- * @description 覆盖视图到表单的填充、密钥留空与清空标记、脚本与分析各自的自定义模型切换、镜头模型目录增删后的请求体、来源文案与保存前的必填提示。
+ * @description 覆盖视图到表单的转换、逐模型密钥的提交语义与复用已保存密钥时携带的模型标识、新增模型的格式与地址预填、模型 ID 到模型标识的归一化、按类型过滤 API 格式，以及保存前校验（标识、格式、地址、缺密钥、默认模型与画质）。
  */
-import {
-  CustomModelCapability,
-  ModelSettingCapability,
-  ModelSettingSource,
-  type ModelSettingsView,
-  UpdateModelSettingsRequestSchema,
-} from '@knowframe/shared'
 import { describe, expect, it } from 'vitest'
 import {
-  appendClipModel,
+  ModelApiFormat,
+  ModelEndpointMode,
+  ModelKind,
+  ModelSettingCapability,
+  type ModelSettingsView,
+} from '@knowframe/shared'
+import {
+  apiFormatsOfKind,
   buildUpdateRequest,
-  CUSTOM_MODEL_OPTION,
-  describeApiKeyState,
-  describeEffectiveEngine,
-  describeEngineChoice,
-  describeSource,
-  engineChoiceOptionOf,
-  ENGINE_SELECT_OPTIONS,
-  engineOfOption,
-  engineOptionOf,
   findFormProblem,
-  FOLLOW_DEFAULT_OPTION,
-  isBuiltinClipModel,
-  removeClipModel,
+  keyReuseFields,
+  modelsOfKind,
+  newModel,
+  normalizeModelId,
   toFormValues,
 } from './model-settings-form'
 
 const VIEW: ModelSettingsView = {
-  defaultEngine: 'agy',
-  engines: { 'video-script': 'codex', 'video-analysis': null, 'product-views': null },
-  customModels: {
-    'video-script': { baseUrl: 'https://api.example.com/v1', model: 'gpt-4o-mini' },
-    'video-analysis': null,
-  },
-  hasApiKey: true,
-  apiKeyMasked: '****9f2c',
-  clipModels: [
-    { id: 'happywan', label: 'HappyWan', resolutions: ['480P', '720P', '1080P'] },
-    { id: 'happywan-prime', label: 'HappyWan Prime', resolutions: ['720P', '1080P'] },
+  models: [
+    {
+      id: 'gpt-4o-mini',
+      label: 'GPT-4o mini',
+      kind: ModelKind.LLM,
+      model: 'gpt-4o-mini',
+      apiFormat: ModelApiFormat.OPENAI_CHAT,
+      endpoint: 'https://api.openai.com/v1/chat/completions',
+      endpointMode: ModelEndpointMode.FULL,
+      hasApiKey: true,
+      apiKeyMasked: '****abcd',
+    },
+    {
+      id: 'gpt-image-1',
+      label: 'GPT Image',
+      kind: ModelKind.IMAGE,
+      model: 'gpt-image-1',
+      apiFormat: ModelApiFormat.OPENAI_IMAGES,
+      endpoint: 'https://api.openai.com/v1',
+      endpointMode: ModelEndpointMode.BASE,
+      supportsReferenceImages: true,
+      supportsEdit: true,
+      editModel: null,
+      hasApiKey: true,
+      apiKeyMasked: '****wxyz',
+    },
+    {
+      id: 'wan-r2v',
+      label: '万相参考生视频',
+      kind: ModelKind.VIDEO,
+      model: 'wan2.7-r2v',
+      apiFormat: ModelApiFormat.DASHSCOPE_VIDEO,
+      endpoint: 'https://dashscope.aliyuncs.com',
+      endpointMode: ModelEndpointMode.BASE,
+      resolutions: ['720P', '1080P'],
+      maxDurationSec: 15,
+      maxReferenceImages: 5,
+      supportsFirstFrame: true,
+      supportsAudio: false,
+      hasApiKey: true,
+      apiKeyMasked: '****1234',
+    },
   ],
-  version: 3,
-  updatedAt: '2026-12-01T08:00:00.000Z',
-  sources: {
-    defaultEngine: ModelSettingSource.ENV,
-    'video-script': ModelSettingSource.DATABASE,
-    'video-analysis': ModelSettingSource.DEFAULT,
-    'product-views': ModelSettingSource.DEFAULT,
-    clipModels: ModelSettingSource.DEFAULT,
+  defaults: {
+    [ModelSettingCapability.VIDEO_SCRIPT]: 'gpt-4o-mini',
+    [ModelSettingCapability.VIDEO_ANALYSIS]: null,
+    [ModelSettingCapability.PRODUCT_VIEWS]: 'gpt-image-1',
+    [ModelSettingCapability.CLIP_GENERATION]: 'wan-r2v',
+    clipResolution: '720P',
   },
+  version: 3,
+  updatedAt: '2026-12-15T00:00:00.000Z',
 }
 
-describe('视图与表单互转', () => {
-  it('填充视图时不带出已保存的密钥，也不预置清空标记', () => {
+describe('toFormValues', () => {
+  it('逐条目密钥留空，并记录是否已保存密钥', () => {
     const values = toFormValues(VIEW)
-    expect(values).toMatchObject({
-      version: 3,
-      defaultEngine: 'agy',
-      apiKey: '',
-      clearApiKey: false,
-    })
-    expect(values.engines).toEqual({
-      'video-script': 'codex',
-      'video-analysis': null,
-      'product-views': null,
-    })
-    expect(values.customModels).toEqual({
-      'video-script': { baseUrl: 'https://api.example.com/v1', model: 'gpt-4o-mini' },
-      'video-analysis': null,
-    })
-    expect(values.clipModels).toHaveLength(2)
-  })
-
-  it('自定义模型为空时保存为 null；有值时提交地址与模型名', () => {
-    const request = buildUpdateRequest(toFormValues(VIEW))
-    expect(request.customModels).toEqual({
-      'video-script': { baseUrl: 'https://api.example.com/v1', model: 'gpt-4o-mini' },
-      'video-analysis': null,
-    })
-    expect(UpdateModelSettingsRequestSchema.safeParse(request).success).toBe(true)
-  })
-})
-
-describe('保存请求体', () => {
-  it('密钥留空时不提交 apiKey，保存后沿用已保存的密钥', () => {
-    const values = toFormValues(VIEW)
-    const request = buildUpdateRequest({ ...values, apiKey: '   ' })
-    expect(request).not.toHaveProperty('apiKey')
-    expect(request).not.toHaveProperty('clearApiKey')
-    expect(request.version).toBe(3)
-    expect(UpdateModelSettingsRequestSchema.safeParse(request).success).toBe(true)
-  })
-
-  it('填写新密钥时提交 apiKey', () => {
-    const request = buildUpdateRequest({ ...toFormValues(VIEW), apiKey: ' sk-new ' })
-    expect(request.apiKey).toBe('sk-new')
-    expect(request).not.toHaveProperty('clearApiKey')
-  })
-
-  it('勾选清空时提交 clearApiKey，且不再提交残留密钥', () => {
-    const request = buildUpdateRequest({
-      ...toFormValues(VIEW),
-      apiKey: 'sk-residual',
-      clearApiKey: true,
-    })
-    expect(request.clearApiKey).toBe(true)
-    expect(request).not.toHaveProperty('apiKey')
-    expect(UpdateModelSettingsRequestSchema.safeParse(request).success).toBe(true)
-  })
-
-  it('目录新增与删除后请求体同步变化，内置条目不可删除', () => {
-    const values = toFormValues(VIEW)
-    const added = appendClipModel(values, {
-      id: 'wan-fast',
-      label: '万相快速版',
+    expect(values.models[0]).toMatchObject({ apiKey: '', hasSavedKey: true, clearApiKey: false })
+    expect(values.models).toHaveLength(3)
+    expect(modelsOfKind(values.models, ModelKind.VIDEO)).toHaveLength(1)
+    expect(values.models[2]).toMatchObject({
       resolutions: ['720P', '1080P'],
+      maxDurationSec: 15,
+      supportsFirstFrame: true,
     })
-    expect(buildUpdateRequest(added).clipModels.map(model => model.id)).toEqual([
-      'happywan',
-      'happywan-prime',
-      'wan-fast',
+    expect(values.defaults[ModelSettingCapability.CLIP_GENERATION]).toBe('wan-r2v')
+  })
+})
+
+describe('buildUpdateRequest', () => {
+  it('填写密钥才提交 apiKey，勾选清空只提交 clearApiKey', () => {
+    const values = toFormValues(VIEW)
+    values.models[0]!.apiKey = 'sk-new'
+    expect(buildUpdateRequest(values).models[0]).toMatchObject({ apiKey: 'sk-new' })
+
+    values.models[0]!.apiKey = ''
+    expect(buildUpdateRequest(values).models[0]).not.toHaveProperty('apiKey')
+
+    values.models[0]!.clearApiKey = true
+    expect(buildUpdateRequest(values).models[0]).toMatchObject({ clearApiKey: true })
+  })
+
+  it('提交条目的格式、地址与视频能力字段', () => {
+    const values = toFormValues(VIEW)
+    const request = buildUpdateRequest(values)
+    expect(request.models[2]).toMatchObject({
+      id: 'wan-r2v',
+      apiFormat: ModelApiFormat.DASHSCOPE_VIDEO,
+      endpointMode: ModelEndpointMode.BASE,
+      resolutions: ['720P', '1080P'],
+      supportsAudio: false,
+    })
+  })
+})
+
+describe('newModel', () => {
+  it('按类型预填格式、默认地址与能力默认值', () => {
+    expect(newModel(ModelKind.LLM)).toMatchObject({
+      kind: ModelKind.LLM,
+      apiFormat: ModelApiFormat.OPENAI_CHAT,
+      endpointMode: ModelEndpointMode.FULL,
+      hasSavedKey: false,
+    })
+    expect(newModel(ModelKind.VIDEO)).toMatchObject({
+      apiFormat: ModelApiFormat.DASHSCOPE_VIDEO,
+      resolutions: ['720P'],
+      supportsFirstFrame: true,
+    })
+    expect(newModel(ModelKind.IMAGE)).toMatchObject({
+      apiFormat: ModelApiFormat.OPENAI_IMAGES,
+      supportsReferenceImages: true,
+    })
+    expect(newModel(ModelKind.LLM).endpoint).toContain('https://')
+  })
+})
+
+describe('apiFormatsOfKind', () => {
+  it('只返回该模型类型可用的格式', () => {
+    expect(apiFormatsOfKind(ModelKind.VIDEO).map(item => item.id)).toEqual([
+      ModelApiFormat.DASHSCOPE_VIDEO,
     ])
-    const trimmed = appendClipModel(values, {
-      id: ' wan-fast ',
-      label: ' 万相快速版 ',
-      resolutions: ['720P'],
-    })
-    expect(buildUpdateRequest(trimmed).clipModels.at(-1)).toEqual({
-      id: 'wan-fast',
-      label: '万相快速版',
-      resolutions: ['720P'],
-    })
-    expect(isBuiltinClipModel('happywan')).toBe(true)
-    expect(removeClipModel(added, 'happywan')).toBe(added)
-    const removed = removeClipModel(added, 'wan-fast')
-    expect(buildUpdateRequest(removed).clipModels.map(model => model.id)).toEqual([
-      'happywan',
-      'happywan-prime',
+    expect(apiFormatsOfKind(ModelKind.LLM).map(item => item.id)).toEqual([
+      ModelApiFormat.OPENAI_CHAT,
+    ])
+    expect(apiFormatsOfKind(ModelKind.IMAGE).map(item => item.id)).toEqual([
+      ModelApiFormat.OPENAI_IMAGES,
+      ModelApiFormat.DASHSCOPE_IMAGE,
     ])
   })
 })
 
-describe('来源与生效值文案', () => {
-  it('来源分别显示为已保存、来自环境变量与默认值', () => {
-    expect(describeSource(ModelSettingSource.DATABASE)).toBe('已保存')
-    expect(describeSource(ModelSettingSource.ENV)).toBe('来自环境变量')
-    expect(describeSource(ModelSettingSource.DEFAULT)).toBe('默认值')
-  })
-
-  it('已保存密钥只显示掩码', () => {
-    expect(describeApiKeyState(VIEW)).toBe('已保存：****9f2c')
-    expect(describeApiKeyState({ hasApiKey: false, apiKeyMasked: null })).toBe('尚未保存密钥')
-    expect(describeApiKeyState({ hasApiKey: true, apiKeyMasked: null })).toBe('已保存密钥')
-  })
-
-  it('未单独选择的环节说明跟随全局默认', () => {
-    const engines = toFormValues(VIEW).engines
-    expect(describeEffectiveEngine(engines, 'video-script', 'agy')).toBe('codex')
-    expect(describeEffectiveEngine(engines, 'video-analysis', 'agy')).toBe(
-      'agy（Antigravity）（跟随全局默认）',
-    )
-    expect(describeEffectiveEngine(engines, 'product-views', 'codex')).toBe('codex（跟随全局默认）')
-  })
-
-  it('下拉的哨兵值与引擎互相转换', () => {
-    expect(engineOptionOf(null)).toBe(FOLLOW_DEFAULT_OPTION)
-    expect(engineOfOption(FOLLOW_DEFAULT_OPTION)).toBeNull()
-    expect(engineOptionOf('codex')).toBe('codex')
-    expect(engineOfOption('codex')).toBe('codex')
-    expect(engineOfOption('unknown')).toBeNull()
-  })
-
-  it('自定义模型优先于本地引擎显示在下拉与生效文案中', () => {
-    const { engines, customModels } = toFormValues(VIEW)
-    expect(engineChoiceOptionOf(engines, customModels, ModelSettingCapability.VIDEO_SCRIPT)).toBe(
-      CUSTOM_MODEL_OPTION,
-    )
-    expect(
-      describeEngineChoice(engines, customModels, ModelSettingCapability.VIDEO_SCRIPT, 'agy'),
-    ).toBe('自定义大模型 · gpt-4o-mini')
-    expect(
-      describeEngineChoice(engines, customModels, ModelSettingCapability.VIDEO_ANALYSIS, 'agy'),
-    ).toBe('agy（Antigravity）（跟随全局默认）')
-    expect(ENGINE_SELECT_OPTIONS.some(option => option.value === CUSTOM_MODEL_OPTION)).toBe(true)
+describe('normalizeModelId', () => {
+  it('把厂商模型 ID 归一化为小写连字符标识', () => {
+    expect(normalizeModelId('GPT-4.1 Mini')).toBe('gpt-4-1-mini')
+    expect(normalizeModelId('wan2.7-r2v')).toBe('wan2-7-r2v')
+    expect(normalizeModelId('  Qwen_Max  ')).toBe('qwen-max')
   })
 })
 
-describe('保存前校验', () => {
-  const base = toFormValues(VIEW)
-
-  it('合法配置没有提示', () => {
-    expect(findFormProblem(base)).toBeNull()
+describe('findFormProblem', () => {
+  it('没有模型时允许保存为空配置', () => {
+    const values = toFormValues(VIEW)
+    values.models = []
+    values.defaults = {
+      [ModelSettingCapability.VIDEO_SCRIPT]: null,
+      [ModelSettingCapability.VIDEO_ANALYSIS]: null,
+      [ModelSettingCapability.PRODUCT_VIEWS]: null,
+      [ModelSettingCapability.CLIP_GENERATION]: null,
+      clipResolution: '720P',
+    }
+    expect(findFormProblem(values)).toBeNull()
   })
 
-  it('未启用自定义模型的环节允许地址与模型名为空', () => {
-    expect(
-      findFormProblem({
-        ...base,
-        customModels: {
-          'video-script': null,
-          'video-analysis': null,
-        },
-      }),
-    ).toBeNull()
+  it('模型标识必须符合共享 schema 且唯一', () => {
+    const values = toFormValues(VIEW)
+    values.models[0]!.id = 'GPT_4o'
+    expect(findFormProblem(values)).toContain('小写字母')
+
+    const duplicated = toFormValues(VIEW)
+    duplicated.models.push({ ...duplicated.models[0]! })
+    expect(findFormProblem(duplicated)).toContain('重复')
   })
 
-  it('启用自定义模型但缺少模型名时不能保存', () => {
-    expect(
-      findFormProblem({
-        ...base,
-        customModels: {
-          ...base.customModels,
-          [CustomModelCapability.VIDEO_SCRIPT]: { baseUrl: 'https://x.com/v1', model: '  ' },
-        },
-      }),
-    ).toBe('脚本生成：启用自定义模型时必须填写模型名')
+  it('API 格式与模型类型不匹配时阻止保存', () => {
+    const values = toFormValues(VIEW)
+    values.models[2]!.apiFormat = ModelApiFormat.OPENAI_CHAT
+    expect(findFormProblem(values)).toContain('不能用于视频模型')
   })
 
-  it('启用自定义模型但缺少接口地址时不能保存', () => {
-    expect(
-      findFormProblem({
-        ...base,
-        customModels: {
-          ...base.customModels,
-          [CustomModelCapability.VIDEO_ANALYSIS]: { baseUrl: '', model: 'gpt-4o' },
-        },
-      }),
-    ).toBe('视频分析：启用自定义模型时必须填写接口地址')
+  it('请求地址必须是 HTTP(S)', () => {
+    const values = toFormValues(VIEW)
+    values.models[0]!.endpoint = 'ftp://api.example.com'
+    expect(findFormProblem(values)).toContain('http:// 或 https://')
   })
 
-  it('接口地址不是 HTTP(S) 或带用户名密码时不能保存', () => {
-    const message = '脚本生成：接口地址需要 http:// 或 https:// 开头，且不能带用户名密码'
-    expect(
-      findFormProblem({
-        ...base,
-        customModels: {
-          ...base.customModels,
-          [CustomModelCapability.VIDEO_SCRIPT]: { baseUrl: 'ftp://a.com', model: 'gpt-4o' },
-        },
-      }),
-    ).toBe(message)
-    expect(
-      findFormProblem({
-        ...base,
-        customModels: {
-          ...base.customModels,
-          [CustomModelCapability.VIDEO_SCRIPT]: {
-            baseUrl: 'https://user:pass@a.com/v1',
-            model: 'gpt-4o',
-          },
-        },
-      }),
-    ).toBe(message)
+  it('条目缺少密钥时提示填写', () => {
+    const values = toFormValues(VIEW)
+    values.models[0]!.hasSavedKey = false
+    expect(findFormProblem(values)).toContain('填写 API key')
   })
 
-  it('目录条目的标识、展示名与画质逐个校验', () => {
-    expect(
-      findFormProblem({
-        ...base,
-        clipModels: [{ id: 'Happy_Wan', label: '大写', resolutions: ['720P'] }],
-      }),
-    ).toContain('模型标识只能包含小写字母、数字与连字符')
-    expect(
-      findFormProblem({
-        ...base,
-        clipModels: [{ id: 'wan-fast', label: ' ', resolutions: ['720P'] }],
-      }),
-    ).toBe('请填写模型「wan-fast」的展示名')
-    expect(
-      findFormProblem({
-        ...base,
-        clipModels: [{ id: 'wan-fast', label: '万相快速版', resolutions: [] }],
-      }),
-    ).toBe('请为模型「wan-fast」至少选择一个画质')
-    expect(
-      findFormProblem({
-        ...base,
-        clipModels: [
-          { id: 'wan-fast', label: '万相快速版', resolutions: ['720P'] },
-          { id: 'wan-fast', label: '重复', resolutions: ['720P'] },
-        ],
-      }),
-    ).toBe('模型标识「wan-fast」重复')
+  it('默认模型类型必须匹配', () => {
+    const values = toFormValues(VIEW)
+    values.defaults[ModelSettingCapability.VIDEO_SCRIPT] = 'wan-r2v'
+    expect(findFormProblem(values)).toContain('文本模型')
   })
 
-  it('目录至少保留一个条目', () => {
-    expect(findFormProblem({ ...base, clipModels: [] })).toBe('镜头模型目录至少要保留一个条目')
+  it('默认画质必须被默认视频模型支持', () => {
+    const values = toFormValues(VIEW)
+    values.models[2]!.resolutions = ['1080P']
+    expect(findFormProblem(values)).toContain('默认画质')
+  })
+
+  it('合法配置放行', () => {
+    expect(findFormProblem(toFormValues(VIEW))).toBeNull()
+  })
+})
+
+describe('keyReuseFields', () => {
+  it('留空密钥且已保存时带上模型标识，改填或清空密钥时都不带', () => {
+    const model = toFormValues(VIEW).models[0]!
+    expect(keyReuseFields(model)).toEqual({ modelId: model.id })
+    expect(keyReuseFields({ ...model, apiKey: 'sk-new' })).toEqual({})
+    expect(keyReuseFields({ ...model, clearApiKey: true })).toEqual({})
+    expect(keyReuseFields({ ...model, hasSavedKey: false })).toEqual({})
   })
 })

@@ -21,7 +21,7 @@ const clip: VideoClip = {
   audio: false,
   status: 'succeeded',
   durationSec: 3,
-  workflowVersion: 'v1',
+  apiVersion: 'dashscope-video-v1',
   createdAt: '2026-01-01T00:00:00Z',
   error: null,
 }

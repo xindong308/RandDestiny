@@ -1,9 +1,9 @@
 /**
  * @file 镜头素材进度表
- * @description 按镜头列出最新一次生成的素材（整段一次生成的素材显示为“整段”）：状态与失败原因、规格、是否带原生声音（有声/静音）、片段预览，以及勾选再次付费重新生成；状态未知或仍在进行的素材不可勾选。
+ * @description 按镜头列出最新一次生成的素材（整段一次生成的素材显示为“整段”）：状态与失败原因、规格、是否带原生声音（有声/静音）、片段预览、勾选再次付费重新生成，以及结果待核对素材的人工处置入口；状态未知或仍在进行的素材不可勾选重新生成。
  */
-import type { VideoClip } from '@knowframe/shared'
-import { Checkbox, Flex, Table, Tag, Typography } from 'antd'
+import { type VideoClip, VideoClipStatus } from '@knowframe/shared'
+import { Button, Checkbox, Flex, Popconfirm, Table, Tag, Typography } from 'antd'
 import {
   canRegenerateClip,
   clipAudioLabel,
@@ -22,6 +22,10 @@ interface ClipProgressTableProps {
   /** 不可勾选重新生成（表单禁用或视频生成服务未配置） */
   selectionDisabled: boolean
   onSelectionChange: (ids: string[]) => void
+  /** 人工确认厂商侧没有产出；结果未知的素材只能这样解除阻塞 */
+  onAbandon: (clip: VideoClip) => void
+  /** 正在提交处置的素材 id */
+  abandoningId?: string
 }
 
 export function ClipProgressTable({
@@ -30,6 +34,8 @@ export function ClipProgressTable({
   selected,
   selectionDisabled,
   onSelectionChange,
+  onAbandon,
+  abandoningId,
 }: ClipProgressTableProps): React.JSX.Element {
   return (
     <Table
@@ -88,6 +94,26 @@ export function ClipProgressTable({
               再次计费
             </Checkbox>
           ),
+        },
+        {
+          title: '处置',
+          key: 'abandon',
+          render: (_, clip) =>
+            clip.status === VideoClipStatus.UNKNOWN ? (
+              <Popconfirm
+                title="确认厂商侧没有生成这段素材？"
+                description="确认后该素材标记为失败，可以重新生成；如果厂商实际已生成，仍可能被计费。"
+                okText="确认未生成"
+                cancelText="取消"
+                onConfirm={() => onAbandon(clip)}
+              >
+                <Button size="small" danger loading={abandoningId === clip.id}>
+                  确认未生成
+                </Button>
+              </Popconfirm>
+            ) : (
+              '—'
+            ),
         },
       ]}
     />

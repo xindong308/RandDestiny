@@ -1,262 +1,276 @@
 /**
  * @file 模型设置表单转换与校验
- * @description 负责「接口视图 ↔ 页面表单值」的转换：脚本与分析各自可独立选择本地引擎或自定义大模型；填入密钥时提交新密钥、留空沿用已保存值、勾选清空提交清空标记；镜头模型目录的增删落成完整请求体。同时提供来源文案、引擎选择说明与目录条目的纯函数校验，页面组件只负责渲染。
+ * @description 负责「接口视图 ↔ 页面表单值」的转换：每个模型条目自带 API 格式、请求地址、地址模式与独立密钥；保存前校验模型标识唯一与格式、格式与类型匹配、地址、缺密钥、默认模型类型与默认画质。页面组件只负责渲染。
  */
 import {
-  AGENT_ENGINE_OPTIONS,
-  type AgentEngineId,
-  CustomModelCapability,
-  DEFAULT_MODEL_SETTINGS,
   isHttpUrl,
+  MODEL_API_FORMATS,
+  ModelApiFormat,
+  type ModelApiFormatInfo,
+  ModelEndpointMode,
+  MODEL_KIND_LABELS,
+  ModelKind,
+  type ModelCatalogEntryView,
   ModelSettingCapability,
-  ModelSettingSource,
+  MODEL_SETTING_CAPABILITIES,
   type ModelSettingsView,
   type UpdateModelSettingsRequest,
-  type VideoClipModelEntryInput,
-  VideoClipModelEntrySchema,
   type VideoClipResolution,
+  VideoClipModelIdSchema,
 } from '@knowframe/shared'
 
-/** 内置镜头模型标识：默认目录中的条目是内置的，不能删除 */
-export const BUILTIN_CLIP_MODEL_IDS: readonly string[] = DEFAULT_MODEL_SETTINGS.clipModels.map(
-  model => model.id,
-)
-
-/** 目录编辑行；与接口条目的区别是允许空展示名与空画质，便于逐项提示用户补全 */
-export interface ClipModelFormRow {
+/** 表单中的模型条目；apiKey 留空表示沿用已保存值 */
+export interface ModelFormValues {
   id: string
   label: string
-  resolutions: VideoClipResolution[]
-}
-
-/** 某个环节的自定义大模型配置；地址与模型名在保存时才会落库 */
-export interface CustomModelFormValues {
-  baseUrl: string
+  kind: ModelKind
   model: string
+  apiFormat: ModelApiFormat
+  endpoint: string
+  endpointMode: ModelEndpointMode
+  apiKey: string
+  /** 已保存过密钥（来自读取接口，仅用于展示与清空选项） */
+  hasSavedKey: boolean
+  clearApiKey: boolean
+  supportsReferenceImages: boolean
+  supportsEdit: boolean
+  editModel: string
+  resolutions: VideoClipResolution[]
+  maxDurationSec: number
+  maxReferenceImages: number
+  supportsFirstFrame: boolean
+  supportsAudio: boolean
 }
 
 export interface ModelSettingsFormValues {
-  /** 乐观锁版本号，保存时原样提交 */
   version: number
-  defaultEngine: AgentEngineId
-  engines: Record<ModelSettingCapability, AgentEngineId | null>
-  /** 脚本与分析各自是否走自定义模型；null 表示该环节使用本地引擎 */
-  customModels: Record<CustomModelCapability, CustomModelFormValues | null>
-  /** 新密钥；留空表示沿用已保存的密钥（所有自定义模型共用一把） */
-  apiKey: string
-  /** 勾选后清空已保存的密钥 */
-  clearApiKey: boolean
-  clipModels: ClipModelFormRow[]
+  models: ModelFormValues[]
+  defaults: UpdateModelSettingsRequest['defaults']
 }
 
-/** 下拉里代表「跟随全局默认」的哨兵值；null 在 Select 中会被当成未选择，无法显示对应文案 */
-export const FOLLOW_DEFAULT_OPTION = ''
-/** 引擎下拉里的「自定义模型」选项，选中后就地配置地址与模型名 */
-export const CUSTOM_MODEL_OPTION = 'custom'
-
-/** 引擎下拉：第一项跟随全局默认，最后一项是自定义模型 */
-export const ENGINE_SELECT_OPTIONS: readonly { value: string; label: string }[] = [
-  { value: FOLLOW_DEFAULT_OPTION, label: '跟随全局默认' },
-  ...AGENT_ENGINE_OPTIONS.map(option => ({ value: option.id, label: option.label })),
-  { value: CUSTOM_MODEL_OPTION, label: '自定义模型（OpenAI 兼容）' },
-]
-
-const CUSTOM_CAPABILITIES: readonly CustomModelCapability[] = [
-  CustomModelCapability.VIDEO_SCRIPT,
-  CustomModelCapability.VIDEO_ANALYSIS,
-]
-
-export function engineOptionOf(engine: AgentEngineId | null): string {
-  return engine ?? FOLLOW_DEFAULT_OPTION
+export function modelKindLabel(kind: ModelKind): string {
+  return MODEL_KIND_LABELS[kind]
 }
 
-export function engineOfOption(option: string): AgentEngineId | null {
-  return AGENT_ENGINE_OPTIONS.find(engine => engine.id === option)?.id ?? null
+export function apiFormatInfo(apiFormat: ModelApiFormat): ModelApiFormatInfo | undefined {
+  return MODEL_API_FORMATS.find(item => item.id === apiFormat)
 }
 
-export function engineLabel(engine: AgentEngineId): string {
-  return AGENT_ENGINE_OPTIONS.find(option => option.id === engine)?.label ?? engine
+export function apiFormatLabel(apiFormat: ModelApiFormat): string {
+  return apiFormatInfo(apiFormat)?.label ?? apiFormat
 }
 
-/** 某个环节当前在下拉框中应选中的值：自定义模型优先于本地引擎 */
-export function engineChoiceOptionOf(
-  engines: Record<ModelSettingCapability, AgentEngineId | null>,
-  customModels: Record<CustomModelCapability, CustomModelFormValues | null>,
-  capability: ModelSettingCapability,
-): string {
-  const custom = customModels[capability as CustomModelCapability]
-  if (capability !== ModelSettingCapability.PRODUCT_VIEWS && custom) return CUSTOM_MODEL_OPTION
-  return engineOptionOf(engines[capability])
+/** 某个模型类型可选的 API 格式 */
+export function apiFormatsOfKind(kind: ModelKind): readonly ModelApiFormatInfo[] {
+  return MODEL_API_FORMATS.filter(item => item.kind === kind)
 }
 
-function toFormCustom(
-  value: ModelSettingsView['customModels'][CustomModelCapability],
-): CustomModelFormValues | null {
-  return value ? { baseUrl: value.baseUrl, model: value.model } : null
+export function modelsOfKind(models: ModelFormValues[], kind: ModelKind): ModelFormValues[] {
+  return models.filter(model => model.kind === kind)
+}
+
+/** 模型选择项文案：展示名（模型标识） */
+export function modelOptionLabel(model: ModelFormValues): string {
+  return `${model.label}（${model.id}）`
+}
+
+/** 由厂商模型 ID 归一化出本机唯一标识：小写，非字母数字转连字符，去掉首尾连字符 */
+export function normalizeModelId(model: string): string {
+  return model
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
 }
 
 export function toFormValues(view: ModelSettingsView): ModelSettingsFormValues {
   return {
     version: view.version,
-    defaultEngine: view.defaultEngine,
-    engines: { ...view.engines },
-    customModels: {
-      [CustomModelCapability.VIDEO_SCRIPT]: toFormCustom(
-        view.customModels[CustomModelCapability.VIDEO_SCRIPT],
-      ),
-      [CustomModelCapability.VIDEO_ANALYSIS]: toFormCustom(
-        view.customModels[CustomModelCapability.VIDEO_ANALYSIS],
-      ),
-    },
-    apiKey: '',
-    clearApiKey: false,
-    clipModels: view.clipModels.map(row => ({
-      id: row.id,
-      label: row.label,
-      resolutions: [...row.resolutions],
-    })),
+    models: view.models.map(toFormValuesOf),
+    defaults: { ...view.defaults },
   }
 }
 
-function toCustomConfig(
-  value: CustomModelFormValues | null,
-): UpdateModelSettingsRequest['customModels'][CustomModelCapability] {
-  if (!value) return null
-  const baseUrl = value.baseUrl.trim()
-  const model = value.model.trim()
-  // 非法项由 findFormProblem 拦截，这里落成 null 避免提交半成品
-  if (!baseUrl || !model) return null
-  return { baseUrl, model }
+function toFormValuesOf(model: ModelCatalogEntryView): ModelFormValues {
+  const base = {
+    id: model.id,
+    label: model.label,
+    kind: model.kind,
+    model: model.model,
+    apiFormat: model.apiFormat,
+    endpoint: model.endpoint,
+    endpointMode: model.endpointMode,
+    apiKey: '',
+    hasSavedKey: model.hasApiKey,
+    clearApiKey: false,
+  }
+  if (model.kind === ModelKind.IMAGE)
+    return {
+      ...base,
+      supportsReferenceImages: model.supportsReferenceImages,
+      supportsEdit: model.supportsEdit,
+      editModel: model.editModel ?? '',
+      resolutions: [],
+      maxDurationSec: 15,
+      maxReferenceImages: 5,
+      supportsFirstFrame: false,
+      supportsAudio: false,
+    }
+  if (model.kind === ModelKind.VIDEO)
+    return {
+      ...base,
+      supportsReferenceImages: false,
+      supportsEdit: false,
+      editModel: '',
+      resolutions: [...model.resolutions],
+      maxDurationSec: model.maxDurationSec,
+      maxReferenceImages: model.maxReferenceImages,
+      supportsFirstFrame: model.supportsFirstFrame,
+      supportsAudio: model.supportsAudio,
+    }
+  return {
+    ...base,
+    supportsReferenceImages: false,
+    supportsEdit: false,
+    editModel: '',
+    resolutions: [],
+    maxDurationSec: 15,
+    maxReferenceImages: 5,
+    supportsFirstFrame: false,
+    supportsAudio: false,
+  }
+}
+
+/** 新增一条空模型：按格式预填请求地址与能力默认值 */
+export function newModel(kind: ModelKind, apiFormat?: ModelApiFormat): ModelFormValues {
+  const format =
+    apiFormatsOfKind(kind).find(item => item.id === apiFormat) ?? apiFormatsOfKind(kind)[0]
+  return {
+    id: '',
+    label: '',
+    kind,
+    model: '',
+    apiFormat: format?.id ?? ModelApiFormat.OPENAI_CHAT,
+    endpoint: format?.defaultEndpoint ?? '',
+    endpointMode: ModelEndpointMode.FULL,
+    apiKey: '',
+    hasSavedKey: false,
+    clearApiKey: false,
+    supportsReferenceImages: kind === ModelKind.IMAGE,
+    supportsEdit: kind === ModelKind.IMAGE,
+    editModel: '',
+    resolutions: kind === ModelKind.VIDEO ? ['720P'] : [],
+    maxDurationSec: 15,
+    maxReferenceImages: 5,
+    supportsFirstFrame: kind === ModelKind.VIDEO,
+    supportsAudio: false,
+  }
+}
+
+function toRequestModel(model: ModelFormValues): UpdateModelSettingsRequest['models'][number] {
+  const common = {
+    id: model.id.trim(),
+    label: model.label.trim(),
+    model: model.model.trim(),
+    apiFormat: model.apiFormat,
+    endpoint: model.endpoint.trim(),
+    endpointMode: model.endpointMode,
+  }
+  const keyFields = {
+    ...(model.clearApiKey ? { clearApiKey: true } : {}),
+    ...(!model.clearApiKey && model.apiKey.trim() ? { apiKey: model.apiKey.trim() } : {}),
+  }
+  if (model.kind === ModelKind.IMAGE)
+    return {
+      ...common,
+      kind: ModelKind.IMAGE,
+      supportsReferenceImages: model.supportsReferenceImages,
+      supportsEdit: model.supportsEdit,
+      editModel: model.editModel.trim() || null,
+      ...keyFields,
+    }
+  if (model.kind === ModelKind.VIDEO)
+    return {
+      ...common,
+      kind: ModelKind.VIDEO,
+      resolutions: model.resolutions,
+      maxDurationSec: model.maxDurationSec,
+      maxReferenceImages: model.maxReferenceImages,
+      supportsFirstFrame: model.supportsFirstFrame,
+      supportsAudio: model.supportsAudio,
+      ...keyFields,
+    }
+  return { ...common, kind: ModelKind.LLM, ...keyFields }
 }
 
 export function buildUpdateRequest(values: ModelSettingsFormValues): UpdateModelSettingsRequest {
-  const request: UpdateModelSettingsRequest = {
-    version: values.version,
-    defaultEngine: values.defaultEngine,
-    engines: { ...values.engines },
-    customModels: {
-      [CustomModelCapability.VIDEO_SCRIPT]: toCustomConfig(
-        values.customModels[CustomModelCapability.VIDEO_SCRIPT],
-      ),
-      [CustomModelCapability.VIDEO_ANALYSIS]: toCustomConfig(
-        values.customModels[CustomModelCapability.VIDEO_ANALYSIS],
-      ),
-    },
-    clipModels: values.clipModels.map(row => ({
-      id: row.id.trim(),
-      label: row.label.trim(),
-      resolutions: [...row.resolutions],
-    })),
-  }
-  // 清空标记与新密钥互斥：勾选清空时不再提交表单里可能残留的密钥
-  if (values.clearApiKey) request.clearApiKey = true
-  else {
-    const apiKey = values.apiKey.trim()
-    if (apiKey) request.apiKey = apiKey
-  }
-  return request
-}
-
-const SOURCE_LABELS: Record<ModelSettingSource, string> = {
-  database: '已保存',
-  env: '来自环境变量',
-  default: '默认值',
-}
-
-export function describeSource(source: ModelSettingSource): string {
-  return SOURCE_LABELS[source]
-}
-
-/** 已保存密钥的展示文案；接口只回传掩码 */
-export function describeApiKeyState(
-  view: Pick<ModelSettingsView, 'hasApiKey' | 'apiKeyMasked'>,
-): string {
-  if (!view.hasApiKey) return '尚未保存密钥'
-  return view.apiKeyMasked ? `已保存：${view.apiKeyMasked}` : '已保存密钥'
-}
-
-/** 表单当前生效的本地引擎；未单独选择时跟随全局默认 */
-export function describeEffectiveEngine(
-  engines: Record<ModelSettingCapability, AgentEngineId | null>,
-  capability: ModelSettingCapability,
-  defaultEngine: AgentEngineId,
-): string {
-  const selected = engines[capability]
-  const label = engineLabel(selected ?? defaultEngine)
-  return selected ? label : `${label}（跟随全局默认）`
-}
-
-/** 某个环节当前实际使用的引擎或自定义模型说明 */
-export function describeEngineChoice(
-  engines: Record<ModelSettingCapability, AgentEngineId | null>,
-  customModels: Record<CustomModelCapability, CustomModelFormValues | null>,
-  capability: ModelSettingCapability,
-  defaultEngine: AgentEngineId,
-): string {
-  if (capability !== ModelSettingCapability.PRODUCT_VIEWS) {
-    const custom = customModels[capability as CustomModelCapability]
-    if (custom) return `自定义大模型 · ${custom.model.trim() || '未填写模型名'}`
-  }
-  return describeEffectiveEngine(engines, capability, defaultEngine)
-}
-
-export function isBuiltinClipModel(id: string): boolean {
-  return BUILTIN_CLIP_MODEL_IDS.includes(id)
-}
-
-/** 新增目录条目；展示名与画质在提交前已校验 */
-export function appendClipModel(
-  values: ModelSettingsFormValues,
-  entry: VideoClipModelEntryInput,
-): ModelSettingsFormValues {
   return {
-    ...values,
-    clipModels: [
-      ...values.clipModels,
-      { id: entry.id, label: entry.label, resolutions: [...entry.resolutions] },
-    ],
+    version: values.version,
+    models: values.models.map(toRequestModel),
+    defaults: values.defaults,
   }
 }
 
-/** 删除自定义条目；内置条目不可删除 */
-export function removeClipModel(
-  values: ModelSettingsFormValues,
-  id: string,
-): ModelSettingsFormValues {
-  if (isBuiltinClipModel(id)) return values
-  return { ...values, clipModels: values.clipModels.filter(row => row.id !== id) }
+/** 条目当前是否已有可用密钥：勾选清空时只看新填的值 */
+export function hasUsableKey(model: ModelFormValues): boolean {
+  if (model.clearApiKey) return Boolean(model.apiKey.trim())
+  return Boolean(model.apiKey.trim()) || model.hasSavedKey
 }
 
-export function hasClipModel(rows: readonly ClipModelFormRow[], id: string): boolean {
-  return rows.some(row => row.id === id)
+/**
+ * 拉取模型列表与测试连接的公共参数：编辑已有条目且密钥留空时带上模型标识，
+ * 让后端复用已保存的密钥；改填新值或勾选清空时都不带。
+ */
+export function keyReuseFields(model: ModelFormValues): { modelId?: string } {
+  return model.hasSavedKey && !model.apiKey.trim() && !model.clearApiKey
+    ? { modelId: model.id }
+    : {}
+}
+
+const EXPECTED_KIND: Record<ModelSettingCapability, ModelKind> = {
+  [ModelSettingCapability.VIDEO_SCRIPT]: ModelKind.LLM,
+  [ModelSettingCapability.VIDEO_ANALYSIS]: ModelKind.LLM,
+  [ModelSettingCapability.PRODUCT_VIEWS]: ModelKind.IMAGE,
+  [ModelSettingCapability.CLIP_GENERATION]: ModelKind.VIDEO,
 }
 
 /** 保存前的可读提示；返回 null 表示可以提交 */
 export function findFormProblem(values: ModelSettingsFormValues): string | null {
-  for (const capability of CUSTOM_CAPABILITIES) {
-    const custom = values.customModels[capability]
-    if (!custom) continue
-    const label = capability === CustomModelCapability.VIDEO_SCRIPT ? '脚本生成' : '视频分析'
-    if (!custom.baseUrl.trim()) return `${label}：启用自定义模型时必须填写接口地址`
-    if (!isHttpUrl(custom.baseUrl.trim()))
-      return `${label}：接口地址需要 http:// 或 https:// 开头，且不能带用户名密码`
-    if (!custom.model.trim()) return `${label}：启用自定义模型时必须填写模型名`
+  const modelIds = new Set<string>()
+  for (const model of values.models) {
+    const id = model.id.trim()
+    const name = model.label.trim() || model.model.trim() || '未命名模型'
+    if (!id) return '请填写模型标识'
+    const idCheck = VideoClipModelIdSchema.safeParse(id)
+    if (!idCheck.success) return idCheck.error.issues[0]?.message ?? '模型标识格式不正确'
+    if (modelIds.has(id)) return `模型标识「${id}」重复`
+    modelIds.add(id)
+    const format = apiFormatInfo(model.apiFormat)
+    if (!format) return `模型「${name}」的 API 格式无效`
+    if (format.kind !== model.kind)
+      return `「${format.label}」不能用于${modelKindLabel(model.kind)}`
+    if (!model.endpoint.trim()) return `请填写模型「${name}」的请求地址`
+    if (!isHttpUrl(model.endpoint.trim()))
+      return '请求地址需要 http:// 或 https:// 开头，且不能带用户名密码'
+    if (!model.model.trim()) return `请填写模型「${name}」的模型 ID`
+    if (!model.label.trim()) return `请填写模型「${id}」的展示名`
+    if (!hasUsableKey(model)) return `请为模型「${name}」填写 API key`
+    if (model.kind === ModelKind.VIDEO && model.resolutions.length === 0)
+      return `请为视频模型「${name}」至少选择一个画质`
   }
-  if (values.clipModels.length === 0) return '镜头模型目录至少要保留一个条目'
-  const seen = new Set<string>()
-  for (const row of values.clipModels) {
-    const id = row.id.trim()
-    if (seen.has(id)) return `模型标识「${id}」重复`
-    seen.add(id)
-    if (!row.label.trim()) return `请填写模型「${id}」的展示名`
-    if (row.resolutions.length === 0) return `请为模型「${id}」至少选择一个画质`
-    const entry = VideoClipModelEntrySchema.safeParse({
-      id,
-      label: row.label,
-      resolutions: row.resolutions,
-    })
-    if (!entry.success)
-      return `模型「${id}」的配置不合法：${entry.error.issues[0]?.message ?? '请检查标识与展示名'}`
+
+  const byId = new Map(values.models.map(model => [model.id.trim(), model]))
+  for (const capability of MODEL_SETTING_CAPABILITIES) {
+    const id = values.defaults[capability.id]
+    if (!id) continue
+    const model = byId.get(id)
+    if (!model) return `${capability.label}的默认模型不在模型目录中`
+    if (model.kind !== EXPECTED_KIND[capability.id])
+      return `${capability.label}需要 ${modelKindLabel(EXPECTED_KIND[capability.id])}`
   }
+  const clipId = values.defaults[ModelSettingCapability.CLIP_GENERATION]
+  const clip = clipId ? byId.get(clipId) : undefined
+  if (clip?.kind === ModelKind.VIDEO && !clip.resolutions.includes(values.defaults.clipResolution))
+    return '默认画质必须被默认视频模型支持'
   return null
 }

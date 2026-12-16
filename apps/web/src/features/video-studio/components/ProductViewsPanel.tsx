@@ -1,6 +1,6 @@
 /**
  * @file 角色设定图面板
- * @description 生成视频页的“1. 角色设定图”：按剧情角色逐个展示当前选用的设定图与生成进度（含已等待时长），支持附修改意见为全部角色重新生成、按角色上传替换、查看并选用历史版本，并由人工确认全部角色；确认后才能在下方生成视频，换成其他版本会退回未确认。生成中由 hook 自动轮询。
+ * @description 生成视频页的“1. 角色设定图”：按剧情角色逐个展示当前选用的设定图与生成进度（含已等待时长），每个角色可上传自己的图片或让图像模型生成，支持附修改意见只为缺图角色生成、单独重画某个角色、查看并选用历史版本，最后由人工确认全部角色；确认后才能在下方生成视频，换成其他版本会退回未确认。生成中由 hook 自动轮询。
  */
 import { CheckOutlined, HistoryOutlined, ReloadOutlined, UploadOutlined } from '@ant-design/icons'
 import { VIDEO_IMAGE_MIME_TYPES, type VideoGeneration } from '@knowframe/shared'
@@ -33,6 +33,7 @@ import {
   buildViewUploadForm,
   checkConfirmable,
   formatWaited,
+  missingCharacters,
   runningSince,
   selectableVersions,
   validateViewImage,
@@ -52,7 +53,7 @@ export function ProductViewsPanel({
   const upload = useUploadProductView()
   const select = useSelectProductView()
   const confirm = useConfirmProductViews()
-  const [regenerating, setRegenerating] = useState(false)
+  const [generateTargets, setGenerateTargets] = useState<string[] | null>(null)
   const [historyCharacter, setHistoryCharacter] = useState<string | null>(null)
   const waited = useElapsedSeconds(runningSince(set), Boolean(set?.running))
 
@@ -68,6 +69,7 @@ export function ProductViewsPanel({
   const busy =
     set.running || generate.isPending || upload.isPending || select.isPending || confirm.isPending
   const confirmable = checkConfirmable(set)
+  const missing = missingCharacters(set)
   const history = set.characters.find(character => character.characterName === historyCharacter)
 
   const run = async (action: () => Promise<unknown>, success: string): Promise<void> => {
@@ -81,9 +83,15 @@ export function ProductViewsPanel({
 
   const submitGenerate = (note: string): void =>
     void run(async () => {
-      await generate.mutateAsync({ generationId: generation.id, body: note ? { note } : {} })
-      setRegenerating(false)
-    }, '已开始生成全部角色的设定图，完成后自动刷新')
+      await generate.mutateAsync({
+        generationId: generation.id,
+        body: {
+          ...(note ? { note } : {}),
+          ...(generateTargets?.length ? { characterNames: generateTargets } : {}),
+        },
+      })
+      setGenerateTargets(null)
+    }, '已开始生成角色设定图，完成后自动刷新')
 
   const uploadButton = (characterName: string): React.JSX.Element => (
     <Upload
@@ -126,18 +134,8 @@ export function ProductViewsPanel({
     return wrap(
       <Result
         status="info"
-        title={generation.running ? '脚本生成后会自动生成本次剧情角色的设定图' : '还没有剧情角色'}
-        subTitle="每个出场角色一张外观设定图，用于保持各镜头中角色长相与服装一致。"
-        extra={
-          <Button
-            type="primary"
-            loading={generate.isPending}
-            disabled={generation.running || busy}
-            onClick={() => submitGenerate('')}
-          >
-            生成角色设定图
-          </Button>
-        }
+        title={generation.running ? '脚本生成后可以在这里准备角色设定图' : '还没有剧情角色'}
+        subTitle="脚本完成后，每个出场角色需要一张外观设定图：可以自己上传，也可以让图像模型生成，用于保持各镜头中角色长相与服装一致。"
       />,
       status,
     )
@@ -149,7 +147,7 @@ export function ProductViewsPanel({
         <Alert
           type="info"
           showIcon
-          title={`正在由本机 Agent 逐个生成角色设定图，已等待 ${formatWaited(waited)}。通常每个角色需要几分钟，可以先离开本页。`}
+          title={`正在由图像模型逐个生成角色设定图，已等待 ${formatWaited(waited)}。通常每个角色需要几分钟，可以先离开本页。`}
         />
       )}
       {!set.running && confirmable.ok && (
@@ -157,6 +155,13 @@ export function ProductViewsPanel({
           type="warning"
           showIcon
           title="请检查每个角色的设定图外观是否一致、是否与角色人设相符，确认后才能生成视频。"
+        />
+      )}
+      {!set.running && missing.length > 0 && (
+        <Alert
+          type="info"
+          showIcon
+          title={`还有 ${missing.length} 个角色没有设定图：可以为每个角色上传自己的图片，或点「生成缺图角色」交给图像模型。`}
         />
       )}
       <Row gutter={[12, 12]}>
@@ -170,6 +175,14 @@ export function ProductViewsPanel({
             >
               <ProductViewCard set={set} character={character} />
               <Flex gap={8} style={{ marginTop: 8 }}>
+                <Button
+                  icon={<ReloadOutlined />}
+                  size="small"
+                  disabled={busy}
+                  onClick={() => setGenerateTargets([character.characterName])}
+                >
+                  生成
+                </Button>
                 <Button
                   icon={<HistoryOutlined />}
                   size="small"
@@ -205,15 +218,34 @@ export function ProductViewsPanel({
             确认全部角色设定图
           </Button>
         </Tooltip>
-        <Button icon={<ReloadOutlined />} disabled={busy} onClick={() => setRegenerating(true)}>
+        <Tooltip title={missing.length === 0 ? '每个角色都已有设定图' : undefined}>
+          <Button
+            icon={<ReloadOutlined />}
+            disabled={busy || missing.length === 0}
+            onClick={() => setGenerateTargets(missing)}
+          >
+            生成缺图角色
+          </Button>
+        </Tooltip>
+        <Button
+          disabled={busy}
+          onClick={() =>
+            setGenerateTargets(set.characters.map(character => character.characterName))
+          }
+        >
           全部重新生成
         </Button>
       </Flex>
       <RegenerateViewsModal
-        open={regenerating}
+        open={generateTargets !== null}
+        title={
+          generateTargets?.length === 1
+            ? `生成角色「${generateTargets[0]}」的设定图`
+            : `生成 ${generateTargets?.length ?? 0} 个角色的设定图`
+        }
         submitting={generate.isPending}
         onSubmit={submitGenerate}
-        onClose={() => setRegenerating(false)}
+        onClose={() => setGenerateTargets(null)}
       />
       {history && (
         <ProductViewHistoryModal

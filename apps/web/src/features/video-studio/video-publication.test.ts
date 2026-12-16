@@ -14,6 +14,7 @@ import {
   placementLabel,
   publicationStatusBadge,
   summarizeRenderPublications,
+  toSvgAreaPath,
   toSvgPath,
 } from './video-publication'
 
@@ -149,6 +150,22 @@ describe('buildPublishRequest', () => {
     })
     expect(badUrl.ok).toBe(false)
   })
+
+  it('未选择投放位置时提示先选择，多选时提示一次只能登记一个', () => {
+    const base = {
+      externalUrl: 'https://www.douyin.com/video/1',
+      publishedAt: '',
+      caption: '',
+      hashtags: [],
+    }
+    const missing = buildPublishRequest(RENDER_ID, { ...base })
+    expect(missing).toEqual({ ok: false, error: '请选择投放位置' })
+    const multiple = buildPublishRequest(RENDER_ID, {
+      ...base,
+      placement: ['douyin-feed', 'douyin-story'] as never,
+    })
+    expect(multiple).toEqual({ ok: false, error: '一次只能登记一个投放位置' })
+  })
 })
 
 describe('buildMetricsRequest', () => {
@@ -209,6 +226,17 @@ describe('趋势图', () => {
       [110, 10],
     ])
     expect(toSvgPath(points)).toBe('M10.0,50.0 L35.0,30.0 L110.0,10.0')
+  })
+
+  it('面积路径沿基线闭合，少于两个点时不画', () => {
+    const points = buildChartPoints(
+      [point('2026-01-01T00:00:00.000Z', 0), point('2026-01-01T00:04:00.000Z', 100)],
+      'views',
+      box,
+    )
+    expect(toSvgAreaPath(points, 50)).toBe('M10.0,50.0 L110.0,10.0 L110.0,50.0 L10.0,50.0 Z')
+    expect(toSvgAreaPath(points.slice(0, 1), 50)).toBe('')
+    expect(toSvgAreaPath([], 50)).toBe('')
   })
 
   it('只有一个点时居中；最大值为 0 时画在底部；没有点返回空', () => {

@@ -1,6 +1,6 @@
 /**
  * @file 发布记录展示与表单
- * @description 纯函数：发布登记状态标签、成片在列表中的登记状态汇总、平台与投放位置展示名、百分比格式、发布对话框中各投放位置的可选状态与登记请求构造（Hashtag 按共享规则规范化与校验）、人工填报数据请求构造，以及趋势图的指标取值与坐标计算。
+ * @description 纯函数：发布登记状态标签、成片在列表中的登记状态汇总、平台与投放位置展示名、百分比格式、发布对话框中各投放位置的可选状态与登记请求构造（投放位置单选、Hashtag 按共享规则规范化与校验）、人工填报数据请求构造，以及趋势图的指标取值、坐标计算与折线 / 面积路径。
  */
 import {
   findPublishPlacement,
@@ -83,7 +83,8 @@ export function buildPlacementChoices(
 }
 
 export interface PublishFormValues {
-  placement: PublishPlacement
+  /** 单选：一次登记一个投放位置；未选择时由表单必填校验或请求构造拦截 */
+  placement?: PublishPlacement
   externalUrl: string
   /** 用户实际发布的时间，空字符串表示使用登记时间 */
   publishedAt: string
@@ -98,9 +99,14 @@ export function buildPublishRequest(
   renderId: string,
   values: PublishFormValues,
 ): PublishRequestResult {
+  const placement: unknown = values.placement
+  if (Array.isArray(placement)) return { ok: false, error: '一次只能登记一个投放位置' }
+  if (typeof placement !== 'string' || !placement) {
+    return { ok: false, error: '请选择投放位置' }
+  }
   const parsed = RegisterVideoPublicationRequestSchema.safeParse({
     renderId,
-    placement: values.placement,
+    placement,
     externalUrl: values.externalUrl,
     ...(values.publishedAt ? { publishedAt: values.publishedAt } : {}),
     caption: values.caption,
@@ -182,4 +188,16 @@ export function toSvgPath(points: readonly Pick<ChartPoint, 'x' | 'y'>[]): strin
   return points
     .map((point, index) => `${index === 0 ? 'M' : 'L'}${point.x.toFixed(1)},${point.y.toFixed(1)}`)
     .join(' ')
+}
+
+/** 折线沿基线闭合后的面积路径，用于给趋势图铺渐变；少于两个点时没有面积可画 */
+export function toSvgAreaPath(
+  points: readonly Pick<ChartPoint, 'x' | 'y'>[],
+  baselineY: number,
+): string {
+  const first = points[0]
+  const last = points[points.length - 1]
+  if (points.length < 2 || !first || !last) return ''
+  const bottom = baselineY.toFixed(1)
+  return `${toSvgPath(points)} L${last.x.toFixed(1)},${bottom} L${first.x.toFixed(1)},${bottom} Z`
 }

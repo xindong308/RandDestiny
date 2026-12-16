@@ -33,17 +33,20 @@
   color: inherit;
   background: transparent;
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: 8px;
   cursor: pointer;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease;
 }
 
 .analysis-list-item:hover {
-  background: rgba(0, 0, 0, 0.04);
+  background: #f4f7fb;
 }
 
 .analysis-list-item:focus-visible {
-  outline: 2px solid #1f6feb;
-  outline-offset: -2px;
+  outline: 2px solid #255ee8;
+  outline-offset: 1px;
 }
 
 @media (max-width: 991px) {

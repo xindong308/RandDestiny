@@ -3,7 +3,7 @@
  * @description 展示一份已完成的评分表：结论、总分、校验 bot 与时间、总结、各维度分数与评语、问题列表（按严重程度排序）。
  */
 import type { Scorecard } from '@knowframe/shared'
-import { Flex, Progress, Table, Tag, Tooltip, Typography } from 'antd'
+import { Flex, Progress, Table, Tag, theme, Tooltip, Typography } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { formatDateTime } from '@/lib/format'
 import {
@@ -41,6 +41,14 @@ const ISSUE_COLUMNS: ColumnsType<Issue> = [
 
 export function ScorecardDetails({ scorecard }: { scorecard: Scorecard }): React.JSX.Element {
   const verdict = VERDICT_META[scorecard.verdict]
+  const { token } = theme.useToken()
+  // 结论色只用于打底与描边，文字仍用主文字色，保证在浅底上的对比度
+  const surface =
+    verdict.color === 'error'
+      ? { background: token.colorErrorBg, borderColor: token.colorErrorBorder }
+      : verdict.color === 'warning'
+        ? { background: token.colorWarningBg, borderColor: token.colorWarningBorder }
+        : { background: token.colorSuccessBg, borderColor: token.colorSuccessBorder }
 
   const dimensionColumns: ColumnsType<Dimension> = [
     {
@@ -70,16 +78,36 @@ export function ScorecardDetails({ scorecard }: { scorecard: Scorecard }): React
 
   return (
     <Flex vertical gap={12}>
-      <Flex gap={12} align="center" wrap>
-        <Tag color={verdict.color} style={{ fontSize: 14, padding: '2px 10px' }}>
-          {verdict.label}
-        </Tag>
-        <Typography.Text strong style={{ fontSize: 18 }}>
-          {formatTotalScore(scorecard.score)}
-        </Typography.Text>
-        <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-          {scorecard.reviewer.label} · {formatDateTime(scorecard.reviewedAt)}
-        </Typography.Text>
+      <Flex
+        gap={16}
+        align="center"
+        wrap
+        style={{
+          padding: '12px 16px',
+          borderRadius: 12,
+          border: '1px solid',
+          ...surface,
+        }}
+      >
+        <Flex vertical gap={0}>
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            总分
+          </Typography.Text>
+          <Typography.Text
+            strong
+            style={{ fontSize: 26, lineHeight: 1.15, fontVariantNumeric: 'tabular-nums' }}
+          >
+            {formatTotalScore(scorecard.score)}
+          </Typography.Text>
+        </Flex>
+        <Flex vertical gap={4}>
+          <Tag color={verdict.color} style={{ marginInlineEnd: 0, fontWeight: 600 }}>
+            {verdict.label}
+          </Tag>
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            {scorecard.reviewer.label} · {formatDateTime(scorecard.reviewedAt)}
+          </Typography.Text>
+        </Flex>
       </Flex>
       {scorecard.summary && (
         <Typography.Paragraph className="pre-wrap" style={{ margin: 0 }}>

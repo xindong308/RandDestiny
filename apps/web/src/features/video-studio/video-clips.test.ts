@@ -28,27 +28,41 @@ import {
   latestClips,
 } from './video-clips'
 
+const videoModel = (
+  id: string,
+  label: string,
+  resolutions: VideoStudioMeta['models']['clipModels'][number]['resolutions'],
+): VideoStudioMeta['models']['clipModels'][number] => ({
+  id,
+  label,
+  model: `remote-${id}`,
+  apiFormat: 'dashscope-video',
+  resolutions,
+  maxDurationSec: 15,
+  maxReferenceImages: 5,
+  supportsFirstFrame: true,
+  supportsAudio: false,
+})
+
 const CATALOG: VideoStudioMeta['models']['clipModels'] = [
-  { id: 'happywan', label: 'HappyWan', resolutions: ['480P', '720P', '1080P'] },
-  { id: 'happywan-prime', label: 'HappyWan Prime', resolutions: ['720P', '1080P'] },
-  { id: 'wan-fast', label: '万相快速版', resolutions: ['720P'] },
+  videoModel('wan-r2v', '万相参考生视频', ['480P', '720P', '1080P']),
+  videoModel('wan-i2v', '万相首帧生视频', ['720P', '1080P']),
+  videoModel('wan-fast', '万相快速版', ['720P']),
 ]
 
 const MODELS: VideoStudioMeta['models'] = {
-  defaultEngine: 'agy',
-  effectiveEngines: { 'video-script': 'agy', 'video-analysis': 'agy', 'product-views': 'agy' },
-  sources: {
-    defaultEngine: 'default',
-    'video-script': 'default',
-    'video-analysis': 'default',
-    'product-views': 'default',
-    clipModels: 'default',
-  },
-  engineOptions: [{ id: 'agy', label: 'agy（Antigravity）' }],
-  customModel: { enabled: false, model: null, hasApiKey: false },
+  scriptModel: null,
+  analysisModel: null,
+  productViewModel: null,
   clipModels: CATALOG,
-  defaultClipModel: 'happywan',
+  defaultClipModel: 'wan-r2v',
   defaultClipResolution: '720P',
+  configured: {
+    'video-script': false,
+    'video-analysis': false,
+    'product-views': false,
+    'clip-generation': true,
+  },
 }
 
 const clip = (id: string, status: VideoClip['status'], createdAt: string): VideoClip => ({
@@ -58,7 +72,7 @@ const clip = (id: string, status: VideoClip['status'], createdAt: string): Video
   generationId: 'g',
   shotIndex: 0,
   durationSec: 2,
-  workflowVersion: 'v1',
+  apiVersion: 'dashscope-video-v1',
   error: null,
   mediaUrl: null,
   audio: false,
@@ -72,8 +86,8 @@ describe('镜头素材展示', () => {
   })
   it('模型选项来自模型设置目录', () => {
     expect(clipModelOptions(CATALOG)).toEqual([
-      { value: 'happywan', label: 'HappyWan' },
-      { value: 'happywan-prime', label: 'HappyWan Prime' },
+      { value: 'wan-r2v', label: '万相参考生视频' },
+      { value: 'wan-i2v', label: '万相首帧生视频' },
       { value: 'wan-fast', label: '万相快速版' },
     ])
   })
@@ -91,15 +105,12 @@ describe('镜头素材展示', () => {
     const generation = { clipResolution: null, clipModel: null } as VideoGeneration
     expect(initialClipSpec(generation, undefined)).toEqual({
       resolution: '720P',
-      model: 'happywan',
+      model: '',
     })
-    expect(initialClipSpec(generation, MODELS)).toEqual({ resolution: '720P', model: 'happywan' })
+    expect(initialClipSpec(generation, MODELS)).toEqual({ resolution: '720P', model: 'wan-r2v' })
     expect(
-      initialClipSpec(
-        { clipResolution: '1080P', clipModel: 'happywan-prime' } as VideoGeneration,
-        MODELS,
-      ),
-    ).toEqual({ resolution: '1080P', model: 'happywan-prime' })
+      initialClipSpec({ clipResolution: '1080P', clipModel: 'wan-i2v' } as VideoGeneration, MODELS),
+    ).toEqual({ resolution: '1080P', model: 'wan-i2v' })
   })
   it('目录外的模型与不受支持的画质回退到可用组合', () => {
     expect(
@@ -107,20 +118,21 @@ describe('镜头素材展示', () => {
         { clipResolution: '1080P', clipModel: 'legacy-model' } as VideoGeneration,
         MODELS,
       ),
-    ).toEqual({ resolution: '1080P', model: 'happywan' })
+    ).toEqual({ resolution: '1080P', model: 'wan-r2v' })
     expect(
       initialClipSpec({ clipResolution: '480P', clipModel: 'wan-fast' } as VideoGeneration, MODELS),
     ).toEqual({ resolution: '720P', model: 'wan-fast' })
-    expect(
-      changeClipModel(CATALOG, { model: 'happywan', resolution: '1080P' }, 'wan-fast'),
-    ).toEqual({ model: 'wan-fast', resolution: '720P' })
-    expect(
-      changeClipModel(CATALOG, { model: 'happywan', resolution: '1080P' }, 'happywan-prime'),
-    ).toEqual({ model: 'happywan-prime', resolution: '1080P' })
+    expect(changeClipModel(CATALOG, { model: 'wan-r2v', resolution: '1080P' }, 'wan-fast')).toEqual(
+      { model: 'wan-fast', resolution: '720P' },
+    )
+    expect(changeClipModel(CATALOG, { model: 'wan-r2v', resolution: '1080P' }, 'wan-i2v')).toEqual({
+      model: 'wan-i2v',
+      resolution: '1080P',
+    })
   })
   it('素材规格展示画质与模型展示名，目录外的标识显示原值', () => {
-    expect(formatClipSpec({ resolution: '1080P', model: 'happywan-prime' }, CATALOG)).toBe(
-      '1080P · HappyWan Prime',
+    expect(formatClipSpec({ resolution: '1080P', model: 'wan-i2v' }, CATALOG)).toBe(
+      '1080P · 万相首帧生视频',
     )
     expect(formatClipSpec({ resolution: '720P', model: 'legacy-model' }, CATALOG)).toBe(
       '720P · legacy-model',
@@ -143,7 +155,7 @@ describe('镜头素材展示', () => {
 })
 
 describe('生成方式与引导方式', () => {
-  const SPEC = { resolution: '720P', model: 'happywan' } as const
+  const SPEC = { resolution: '720P', model: 'wan-r2v' } as const
   const MODES = { splitMode: 'single', guideMode: 'first_frame' } as const
 
   it('默认取任务已选的方式', () => {
@@ -170,7 +182,7 @@ describe('生成方式与引导方式', () => {
     expect(buildClipRenderFields(input)).toEqual({
       regenerateClipIds: ['c1'],
       clipResolution: '720P',
-      clipModel: 'happywan',
+      clipModel: 'wan-r2v',
       clipSplitMode: 'single',
       clipGuideMode: 'first_frame',
       clipAudio: true,
@@ -182,6 +194,10 @@ describe('生成方式与引导方式', () => {
     const silent = buildClipRenderFields({ ...input, audio: false })
     expect(silent.clipAudio).toBe(false)
     expect(silent).not.toHaveProperty('generateClips')
+    // 没有可用模型时不发送空模型标识，由服务端沿用任务设置
+    expect(buildClipRenderFields({ ...input, spec: { ...SPEC, model: '  ' } })).not.toHaveProperty(
+      'clipModel',
+    )
   })
 
   it('确认文案包含规格、方式、重做数量与声音设置', () => {
@@ -193,7 +209,7 @@ describe('生成方式与引导方式', () => {
       hasFirstFrame: false,
     }
     const text = describeClipRun(base, CATALOG)
-    expect(text).toContain('720P · HappyWan')
+    expect(text).toContain('720P · 万相参考生视频')
     expect(text).toContain('整段一次生成')
     expect(text).toContain('第一段参考图优先')
     expect(text).toContain('2 个重做素材')
