@@ -7,6 +7,7 @@ import { Module } from '@nestjs/common'
 import { TypeOrmModule } from '@nestjs/typeorm'
 import { QueueName } from '@enums/queue.enum'
 import { AgentModule } from '@integrations/agent/agent.module'
+import { ImageGenModule } from '@integrations/image-gen/image-gen.module'
 import { ReviewerModule } from '@integrations/reviewer/reviewer.module'
 import { StorageModule } from '@integrations/storage/storage.module'
 import { VideoAnalysesController } from './analysis/video-analyses.controller'
@@ -65,6 +66,7 @@ import { ModelSettingsModule } from './settings/model-settings.module'
     StorageModule,
     VideoGenModule,
     AgentModule,
+    ImageGenModule,
     ReviewerModule,
     ClipComposeModule,
     ModelSettingsModule,

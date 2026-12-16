@@ -1,32 +1,26 @@
 /**
  * @file 视频生成能力模块
- * @description 根据 VIDEO_GEN_PROVIDER 导出异步生成接口，供视频模块持久化与恢复镜头任务。默认画质与模型不再在启动时固化：镜头生成由 VideoClipService 按模型设置（数据库 → 环境变量 → 内置默认）解析后随请求传入。
+ * @description 导出 DashScope 视频适配器；厂商连接、远端模型与密钥在每次调用时从 MODEL_RUNTIME 读取，超时与大小限制来自环境变量，mock 适配器只用于单元测试。
  */
 import { Module } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 import type { Env } from '@configs/env.config'
+import { MODEL_RUNTIME, type ModelRuntime } from '../model-runtime.port'
 import { VIDEO_GEN_PORT, type VideoGenPort } from './video-gen.port'
-import { MockVideoGenAdapter } from './adapters/mock.adapter'
-import { ComfyUiVideoGenAdapter } from './adapters/comfyui.adapter'
+import { DashScopeVideoAdapter } from './adapters/dashscope-video.adapter'
 
 @Module({
   providers: [
     {
       provide: VIDEO_GEN_PORT,
-      inject: [ConfigService],
-      useFactory: (config: ConfigService<Env, true>): VideoGenPort => {
-        const provider = config.get('VIDEO_GEN_PROVIDER', { infer: true })
-        switch (provider) {
-          case 'comfyui':
-            return new ComfyUiVideoGenAdapter({
-              baseUrl: config.get('COMFYUI_API_URL', { infer: true })!,
-              requestTimeoutMs: config.get('COMFYUI_REQUEST_TIMEOUT_MS', { infer: true }),
-              maxVideoBytes: config.get('COMFYUI_MAX_VIDEO_BYTES', { infer: true }),
-            })
-          case 'mock':
-            return new MockVideoGenAdapter()
-        }
-      },
+      inject: [MODEL_RUNTIME, ConfigService],
+      useFactory: (runtime: ModelRuntime, config: ConfigService<Env, true>): VideoGenPort =>
+        new DashScopeVideoAdapter({
+          runtime,
+          requestTimeoutMs: config.get('VIDEO_GEN_REQUEST_TIMEOUT_MS', { infer: true }),
+          pollIntervalMs: config.get('VIDEO_GEN_POLL_INTERVAL_MS', { infer: true }),
+          maxVideoBytes: config.get('VIDEO_GEN_MAX_BYTES', { infer: true }),
+        }),
     },
   ],
   exports: [VIDEO_GEN_PORT],

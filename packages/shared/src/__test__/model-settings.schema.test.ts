@@ -1,55 +1,78 @@
 /**
  * @file 模型设置 schema 测试
- * @description 覆盖模型设置的保存结构、更新请求、对外视图与连通性测试请求的合法与非法样例，重点验证引擎取值、地址协议、模型标识格式、目录唯一性与密钥相关规则。
+ * @description 覆盖逐模型条目、API 格式与类型匹配、默认模型、保存请求的逐模型密钥、对外视图掩码、连通性测试与模型列表的合法与非法样例。
  */
 import { describe, expect, it } from 'vitest'
 import {
-  AgentEngineId,
-  ModelConnectionTarget,
+  ModelApiFormat,
+  ModelEndpointMode,
+  ModelKind,
   ModelSettingCapability,
-  ModelSettingSource,
 } from '../enums/model-settings.enum'
 import { VideoClipResolution } from '../enums/video-clip.enum'
-import { BUILTIN_VIDEO_CLIP_MODELS } from '../constants/video-clip.constants'
 import {
-  BUILTIN_VIDEO_CLIP_MODEL_IDS,
-  DEFAULT_VIDEO_CLIP_MODEL,
-  DEFAULT_VIDEO_CLIP_RESOLUTION,
-  VIDEO_CLIP_MODEL_ID_PATTERN,
-} from '../constants/video-clip.constants'
-import {
-  AGENT_ENGINE_OPTIONS,
-  DEFAULT_AGENT_ENGINE,
   DEFAULT_MODEL_SETTINGS,
+  MODEL_API_FORMATS,
   MODEL_SETTING_CAPABILITIES,
 } from '../constants/model-settings.constants'
+import { VIDEO_CLIP_MODEL_ID_PATTERN } from '../constants/video-clip.constants'
 import {
   isHttpUrl,
   ModelConnectionTestRequestSchema,
+  ModelListResultSchema,
   ModelSettingsSchema,
   ModelSettingsViewSchema,
   UpdateModelSettingsRequestSchema,
   VideoClipModelIdSchema,
 } from '../schemas/model-settings.schema'
 
-const CATALOG = BUILTIN_VIDEO_CLIP_MODELS.map(model => ({
-  id: model.id,
-  label: model.label,
-  resolutions: [...model.resolutions],
-}))
+const LLM = {
+  id: 'gpt-4o-mini',
+  label: 'GPT-4o mini',
+  kind: ModelKind.LLM,
+  model: 'gpt-4o-mini',
+  apiFormat: ModelApiFormat.OPENAI_CHAT,
+  endpoint: 'https://api.openai.com/v1/chat/completions',
+  endpointMode: ModelEndpointMode.FULL,
+} as const
+
+const IMAGE = {
+  id: 'gpt-image-1',
+  label: 'GPT Image',
+  kind: ModelKind.IMAGE,
+  model: 'gpt-image-1',
+  apiFormat: ModelApiFormat.OPENAI_IMAGES,
+  endpoint: 'https://api.openai.com/v1',
+  endpointMode: ModelEndpointMode.BASE,
+  supportsReferenceImages: true,
+  supportsEdit: true,
+  editModel: null,
+} as const
+
+const VIDEO = {
+  id: 'wan-r2v',
+  label: '万相参考生视频',
+  kind: ModelKind.VIDEO,
+  model: 'wan2.7-r2v',
+  apiFormat: ModelApiFormat.DASHSCOPE_VIDEO,
+  endpoint: 'https://dashscope.aliyuncs.com',
+  endpointMode: ModelEndpointMode.BASE,
+  resolutions: [VideoClipResolution.P720, VideoClipResolution.P1080],
+  maxDurationSec: 15,
+  maxReferenceImages: 5,
+  supportsFirstFrame: true,
+  supportsAudio: false,
+} as const
 
 const baseSettings = () => ({
-  defaultEngine: AgentEngineId.AGY,
-  engines: {
-    [ModelSettingCapability.VIDEO_SCRIPT]: null,
-    [ModelSettingCapability.VIDEO_ANALYSIS]: AgentEngineId.CODEX,
-    [ModelSettingCapability.PRODUCT_VIEWS]: null,
-  },
-  customModels: {
-    [ModelSettingCapability.VIDEO_SCRIPT]: null,
+  models: [LLM, IMAGE, VIDEO],
+  defaults: {
+    [ModelSettingCapability.VIDEO_SCRIPT]: LLM.id,
     [ModelSettingCapability.VIDEO_ANALYSIS]: null,
+    [ModelSettingCapability.PRODUCT_VIEWS]: IMAGE.id,
+    [ModelSettingCapability.CLIP_GENERATION]: VIDEO.id,
+    clipResolution: VideoClipResolution.P720,
   },
-  clipModels: CATALOG,
 })
 
 describe('模型设置常量', () => {
@@ -57,15 +80,20 @@ describe('模型设置常量', () => {
     expect(ModelSettingsSchema.safeParse(DEFAULT_MODEL_SETTINGS).success).toBe(true)
   })
 
-  it('环节、引擎与内置模型的取值唯一', () => {
+  it('环节、API 格式与模型类型的取值唯一', () => {
     const capabilityIds = MODEL_SETTING_CAPABILITIES.map(item => item.id)
     expect(new Set(capabilityIds).size).toBe(capabilityIds.length)
-    const engineIds = AGENT_ENGINE_OPTIONS.map(item => item.id)
-    expect(new Set(engineIds).size).toBe(engineIds.length)
-    expect(new Set(BUILTIN_VIDEO_CLIP_MODEL_IDS).size).toBe(BUILTIN_VIDEO_CLIP_MODEL_IDS.length)
-    expect(BUILTIN_VIDEO_CLIP_MODEL_IDS).toContain(DEFAULT_VIDEO_CLIP_MODEL)
-    expect(DEFAULT_AGENT_ENGINE).toBe(AgentEngineId.AGY)
-    expect(DEFAULT_VIDEO_CLIP_RESOLUTION).toBe(VideoClipResolution.P720)
+    const formatIds = MODEL_API_FORMATS.map(item => item.id)
+    expect(new Set(formatIds).size).toBe(formatIds.length)
+    const kinds = Object.values(ModelKind)
+    expect(new Set(kinds).size).toBe(kinds.length)
+  })
+
+  it('每种 API 格式声明的类型都合法且默认地址是 HTTP 地址', () => {
+    for (const format of MODEL_API_FORMATS) {
+      expect(Object.values(ModelKind)).toContain(format.kind)
+      expect(isHttpUrl(format.defaultEndpoint)).toBe(true)
+    }
   })
 })
 
@@ -75,71 +103,68 @@ describe('ModelSettingsSchema', () => {
   })
 
   it('拒绝重复的模型标识', () => {
-    const duplicated = {
-      ...baseSettings(),
-      clipModels: [CATALOG[0], CATALOG[0]],
-    }
-    expect(ModelSettingsSchema.safeParse(duplicated).success).toBe(false)
-  })
-
-  it('拒绝非法标识与空目录', () => {
-    const badId = {
-      ...baseSettings(),
-      clipModels: [{ id: 'Happy_Wan', label: '大写', resolutions: ['720P'] }],
-    }
-    expect(ModelSettingsSchema.safeParse(badId).success).toBe(false)
-    expect(ModelSettingsSchema.safeParse({ ...baseSettings(), clipModels: [] }).success).toBe(false)
-  })
-
-  it('拒绝未知引擎', () => {
-    expect(ModelSettingsSchema.safeParse({ ...baseSettings(), defaultEngine: 'gpt' }).success).toBe(
+    expect(ModelSettingsSchema.safeParse({ ...baseSettings(), models: [LLM, LLM] }).success).toBe(
       false,
     )
   })
 
-  it('某个环节配置自定义模型时必须填写地址与模型名', () => {
-    const parse = (customModels: unknown): boolean =>
-      ModelSettingsSchema.safeParse({ ...baseSettings(), customModels }).success
+  it('拒绝 API 格式与模型类型不匹配', () => {
     expect(
-      parse({
-        [ModelSettingCapability.VIDEO_SCRIPT]: {
-          baseUrl: 'https://api.example.com/v1',
-          model: 'gpt-4o',
-        },
-        [ModelSettingCapability.VIDEO_ANALYSIS]: null,
-      }),
-    ).toBe(true)
+      ModelSettingsSchema.safeParse({
+        ...baseSettings(),
+        models: [{ ...IMAGE, apiFormat: ModelApiFormat.OPENAI_CHAT }],
+      }).success,
+    ).toBe(false)
+  })
+
+  it('拒绝默认模型类型不匹配', () => {
+    const settings = baseSettings()
     expect(
-      parse({
-        [ModelSettingCapability.VIDEO_SCRIPT]: {
-          baseUrl: 'https://api.example.com/v1',
-          model: '',
-        },
-        [ModelSettingCapability.VIDEO_ANALYSIS]: null,
-      }),
+      ModelSettingsSchema.safeParse({
+        ...settings,
+        defaults: { ...settings.defaults, [ModelSettingCapability.VIDEO_SCRIPT]: IMAGE.id },
+      }).success,
+    ).toBe(false)
+  })
+
+  it('拒绝默认画质不被默认视频模型支持', () => {
+    const settings = baseSettings()
+    expect(
+      ModelSettingsSchema.safeParse({
+        ...settings,
+        defaults: { ...settings.defaults, clipResolution: VideoClipResolution.P480 },
+      }).success,
+    ).toBe(false)
+  })
+
+  it('拒绝非法标识与非法视频能力字段', () => {
+    expect(
+      ModelSettingsSchema.safeParse({ ...baseSettings(), models: [{ ...VIDEO, id: 'Wan_R2V' }] })
+        .success,
     ).toBe(false)
     expect(
-      parse({
-        [ModelSettingCapability.VIDEO_SCRIPT]: { baseUrl: null, model: 'gpt-4o' },
-        [ModelSettingCapability.VIDEO_ANALYSIS]: null,
-      }),
+      ModelSettingsSchema.safeParse({ ...baseSettings(), models: [{ ...VIDEO, maxDurationSec: 60 }] })
+        .success,
     ).toBe(false)
-    // 两个环节都未启用时地址可以留空
     expect(
-      parse({
-        [ModelSettingCapability.VIDEO_SCRIPT]: null,
-        [ModelSettingCapability.VIDEO_ANALYSIS]: null,
-      }),
-    ).toBe(true)
+      ModelSettingsSchema.safeParse({
+        ...baseSettings(),
+        models: [{ ...VIDEO, maxReferenceImages: -1 }],
+      }).success,
+    ).toBe(false)
   })
 
   it('拒绝非 HTTP 地址与带凭据的地址', () => {
-    const parse = (baseUrl: string): boolean =>
+    const parse = (endpoint: string): boolean =>
       ModelSettingsSchema.safeParse({
         ...baseSettings(),
-        customModels: {
-          [ModelSettingCapability.VIDEO_SCRIPT]: { baseUrl, model: 'gpt-4o' },
+        models: [{ ...LLM, endpoint }],
+        defaults: {
+          [ModelSettingCapability.VIDEO_SCRIPT]: null,
           [ModelSettingCapability.VIDEO_ANALYSIS]: null,
+          [ModelSettingCapability.PRODUCT_VIEWS]: null,
+          [ModelSettingCapability.CLIP_GENERATION]: null,
+          clipResolution: VideoClipResolution.P720,
         },
       }).success
     expect(parse('ftp://api.example.com')).toBe(false)
@@ -149,8 +174,8 @@ describe('ModelSettingsSchema', () => {
 })
 
 describe('VideoClipModelIdSchema', () => {
-  it('接受内置标识与自定义标识', () => {
-    for (const id of [...BUILTIN_VIDEO_CLIP_MODEL_IDS, 'wan-fast', 'qwen-2']) {
+  it('接受自定义标识', () => {
+    for (const id of ['wan-r2v', 'qwen-2', 'gpt-4o-mini']) {
       expect(VideoClipModelIdSchema.safeParse(id).success).toBe(true)
     }
   })
@@ -159,72 +184,116 @@ describe('VideoClipModelIdSchema', () => {
     for (const id of ['Wan', 'wan_fast', 'a', 'a'.repeat(33), '-wan']) {
       expect(VideoClipModelIdSchema.safeParse(id).success).toBe(false)
     }
-    expect(VIDEO_CLIP_MODEL_ID_PATTERN.test('happywan-prime')).toBe(true)
+    expect(VIDEO_CLIP_MODEL_ID_PATTERN.test('wan-r2v')).toBe(true)
   })
 })
 
 describe('UpdateModelSettingsRequestSchema', () => {
-  it('接受带版本号的更新，密钥可以省略', () => {
-    const parsed = UpdateModelSettingsRequestSchema.safeParse({ ...baseSettings(), version: 3 })
+  it('接受带版本号的更新，逐模型密钥可以省略', () => {
+    const parsed = UpdateModelSettingsRequestSchema.safeParse({
+      ...baseSettings(),
+      version: 3,
+    })
     expect(parsed.success).toBe(true)
   })
 
-  it('拒绝负数版本号与同时提交新密钥与清空标记', () => {
-    const parse = (extra: Record<string, unknown>): boolean =>
-      UpdateModelSettingsRequestSchema.safeParse({ ...baseSettings(), version: 0, ...extra })
-        .success
-    expect(parse({ version: -1 })).toBe(false)
-    expect(parse({ apiKey: 'sk-new', clearApiKey: true })).toBe(false)
-    expect(parse({ apiKey: 'sk-new' })).toBe(true)
-    expect(parse({ clearApiKey: true })).toBe(true)
+  it('接受逐模型提交新密钥', () => {
+    const settings = baseSettings()
+    const parsed = UpdateModelSettingsRequestSchema.safeParse({
+      ...settings,
+      models: settings.models.map((model, index) =>
+        index === 0 ? { ...model, apiKey: 'sk-new' } : model,
+      ),
+      version: 1,
+    })
+    expect(parsed.success).toBe(true)
+  })
+
+  it('拒绝负数版本号与同时提交新密钥和清空标记', () => {
+    const settings = baseSettings()
+    expect(
+      UpdateModelSettingsRequestSchema.safeParse({ ...settings, version: -1 }).success,
+    ).toBe(false)
+    expect(
+      UpdateModelSettingsRequestSchema.safeParse({
+        ...settings,
+        models: settings.models.map((model, index) =>
+          index === 0 ? { ...model, apiKey: 'sk-new', clearApiKey: true } : model,
+        ),
+        version: 0,
+      }).success,
+    ).toBe(false)
   })
 })
 
 describe('ModelSettingsViewSchema', () => {
-  it('接受带掩码密钥与来源的视图', () => {
+  it('接受带逐模型掩码的视图', () => {
     const view = {
       ...baseSettings(),
-      customModels: {
-        [ModelSettingCapability.VIDEO_SCRIPT]: {
-          baseUrl: 'https://api.example.com/v1',
-          model: 'gpt-4o',
-        },
-        [ModelSettingCapability.VIDEO_ANALYSIS]: null,
-      },
-      hasApiKey: true,
-      apiKeyMasked: '****abcd',
+      models: baseSettings().models.map(model => ({
+        ...model,
+        hasApiKey: true,
+        apiKeyMasked: '****abcd',
+      })),
       version: 1,
       updatedAt: '2026-12-15T00:00:00.000Z',
-      sources: {
-        defaultEngine: ModelSettingSource.DATABASE,
-        [ModelSettingCapability.VIDEO_SCRIPT]: ModelSettingSource.ENV,
-        [ModelSettingCapability.VIDEO_ANALYSIS]: ModelSettingSource.DEFAULT,
-        [ModelSettingCapability.PRODUCT_VIEWS]: ModelSettingSource.DEFAULT,
-        clipModels: ModelSettingSource.DATABASE,
-      },
     }
     expect(ModelSettingsViewSchema.safeParse(view).success).toBe(true)
+  })
+
+  it('拒绝缺少掩码字段的模型条目', () => {
+    const view = {
+      ...baseSettings(),
+      models: baseSettings().models,
+      version: 1,
+      updatedAt: '2026-12-15T00:00:00.000Z',
+    }
+    expect(ModelSettingsViewSchema.safeParse(view).success).toBe(false)
   })
 })
 
 describe('ModelConnectionTestRequestSchema', () => {
-  it('测试自定义模型时必须提供模型名', () => {
-    const parse = (extra: Record<string, unknown>): boolean =>
+  it('只需要格式、地址与地址模式', () => {
+    expect(
       ModelConnectionTestRequestSchema.safeParse({
-        target: ModelConnectionTarget.CUSTOM_MODEL,
-        baseUrl: 'https://api.example.com/v1',
-        ...extra,
-      }).success
-    expect(parse({ model: 'gpt-4o' })).toBe(true)
-    expect(parse({})).toBe(false)
+        apiFormat: ModelApiFormat.OPENAI_CHAT,
+        endpoint: 'https://api.example.com/v1',
+        endpointMode: ModelEndpointMode.BASE,
+      }).success,
+    ).toBe(true)
+    expect(
+      ModelConnectionTestRequestSchema.safeParse({
+        apiFormat: ModelApiFormat.OPENAI_CHAT,
+        endpoint: 'file:///etc/passwd',
+        endpointMode: ModelEndpointMode.FULL,
+      }).success,
+    ).toBe(false)
   })
 
-  it('测试本地服务时不需要模型名，但地址必须是 HTTP(S)', () => {
-    const parse = (target: ModelConnectionTarget, baseUrl: string): boolean =>
-      ModelConnectionTestRequestSchema.safeParse({ target, baseUrl }).success
-    expect(parse(ModelConnectionTarget.MASTRA, 'http://localhost:4111')).toBe(true)
-    expect(parse(ModelConnectionTarget.COMFYUI, 'http://127.0.0.1:8188')).toBe(true)
-    expect(parse(ModelConnectionTarget.MASTRA, 'file:///etc/passwd')).toBe(false)
+  it('可以带上已保存条目的模型标识以复用密钥', () => {
+    expect(
+      ModelConnectionTestRequestSchema.safeParse({
+        apiFormat: ModelApiFormat.DASHSCOPE_VIDEO,
+        endpoint: 'https://dashscope.aliyuncs.com',
+        endpointMode: ModelEndpointMode.BASE,
+        modelId: 'wan-r2v',
+      }).success,
+    ).toBe(true)
+  })
+})
+
+describe('ModelListResultSchema', () => {
+  it('接受模型列表与失败原因', () => {
+    expect(
+      ModelListResultSchema.safeParse({ models: ['gpt-4o-mini', 'qwen-max'], message: '' }).success,
+    ).toBe(true)
+    expect(
+      ModelListResultSchema.safeParse({ models: [], message: '鉴权失败（HTTP 401）' }).success,
+    ).toBe(true)
+  })
+
+  it('拒绝空模型名', () => {
+    expect(ModelListResultSchema.safeParse({ models: [''], message: '' }).success).toBe(false)
   })
 })
 

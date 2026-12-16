@@ -1,6 +1,6 @@
 /**
  * @file ffmpeg 镜头合成器
- * @description VIDEO_GEN_PROVIDER 不是 mock 时使用：在每次合成独立的临时目录中写入镜头素材与字幕文本，按 compose-plan 调用本地 ffmpeg 拼接镜头、按开关烧录字幕（不烧录时不查找字体）并保留或静音原生声音，读回 mp4 字节后清理临时目录。开启声音时只探测快照声明有声的素材（ffprobe 确认确有音轨，缺失时用静音补齐并记录告警），静音快照的素材从不读取音轨。
+ * @description 生产合成器：在每次合成独立的临时目录中写入镜头素材与字幕文本，按 compose-plan 调用本地 ffmpeg 拼接镜头、按开关烧录字幕（不烧录时不查找字体）并保留或静音原生声音，读回 mp4 字节后清理临时目录。开启声音时只探测快照声明有声的素材（ffprobe 确认确有音轨，缺失时用静音补齐并记录告警），静音快照的素材从不读取音轨。
  */
 import { randomUUID } from 'crypto'
 import { mkdir, readFile, rm, writeFile } from 'fs/promises'

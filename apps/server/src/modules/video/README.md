@@ -2,7 +2,7 @@
 
 平台唯一的业务模块，覆盖短剧制作与视频分析两条链路：
 
-- **短剧工作室**（`studio/`、`views/`、`clips/`、`compose/`、`references/`、`publish/`）：两条创作路径——用户提供创作想法并（可选）选择短剧题材，或直接提交自备剧本；Agent 异步产出带分镜、场景、出场角色、台词、发布文案、Hashtag 与创作依据的脚本（自备剧本只做分镜化，不改剧情），bot 校验（可按配置自动修订）后逐角色生成角色设定图并人工确认，经 HappyWan 生成镜头素材、FFmpeg 合成成片，成片可评分；发布为人工登记制，用户在平台手动发布后登记链接并人工填报数据。默认产出单条 3–5 分钟短片，不做连集。
+- **短剧工作室**（`studio/`、`views/`、`clips/`、`compose/`、`references/`、`publish/`）：两条创作路径——用户提供创作想法并（可选）选择短剧题材，或直接提交自备剧本；云端文本模型异步产出带分镜、场景、出场角色、台词、发布文案、Hashtag 与创作依据的脚本（自备剧本只做分镜化，不改剧情），bot 校验（可按配置自动修订）后逐角色用云端图像模型生成角色设定图并人工确认，经云端视频模型生成镜头素材、FFmpeg 合成成片，成片可评分；发布为人工登记制，用户在平台手动发布后登记链接并人工填报数据。默认产出单条 3–5 分钟短片，不做连集。
 - **视频分析**（`analysis/`）：上传参考 / 竞品视频或填写视频链接（服务端下载后分析），按镜头抽帧交给 Agent 按剧本、运镜、产品与补充维度结构化拆解，再由 bot 校验生成评分表。
 
 ## 结构
@@ -21,7 +21,7 @@
 | `views/` | 角色设定图：查询、生成 / 重新生成、人工上传替换、切换历史版本、确认，以及渲染读取已确认的设定图；含 jobId、存储 key、映射与处理器（并发 1） |
 | `references/` | 首帧图（每个任务一张，再次上传替换）与参考图（最多 6 张）的上传、查询、删除与读取；删除只删记录，存储中的图片保留供已提交镜头的请求快照恢复 |
 | `clips/` | 镜头素材：生成计划（`clip-plan`：逐镜头 / 整段两种生成方式，参考图 / 首帧两种引导方式）、查询与复用、执行服务（`video-clips` 队列，提交前持久化为 `submitting`，付费提交不自动重试）、配图补边（`clip-image-fitter`）与只读控制器 |
-| `compose/` | 成片合成器（`CLIP_COMPOSER`）：把镜头素材按时间轴裁切、缩放补边、拼接并按 `captionsEnabled` 叠加字幕，保留素材原生声音或输出静音；`compose-plan` 生成 ffmpeg 参数数组，`VIDEO_GEN_PROVIDER=mock` 时用确定性占位合成器 |
+| `compose/` | 成片合成器（`CLIP_COMPOSER`）：把镜头素材按时间轴裁切、缩放补边、拼接并按 `captionsEnabled` 叠加字幕，保留素材原生声音或输出静音；`compose-plan` 生成 ffmpeg 参数数组；占位合成器只用于单元测试 |
 | `media/` | 媒体工具：ffmpeg / ffprobe 的数组参数调用（`process.util`）、字幕折行与中文字体查找（`ffmpeg-plan`）、配图补白边（`image-padder`）与统一的渲染错误类型 |
 | `publish/` | 发布登记与数据：登记、列表与排序、汇总、详情、单条趋势、人工填报；`publication-metrics` 负责互动率与汇总的纯函数计算 |
 | `analysis/` | 视频分析：上传与按链接创建、ffprobe / 抽帧参数与时间点、抽帧器、提示词与规范化、校验材料、服务、执行服务、校验服务、处理器与控制器 |
@@ -73,11 +73,12 @@
 
 | 方法与路径 | 说明 |
 | --- | --- |
-| `GET /model-settings` | 当前模型设置：三个环节的引擎选择、自定义大模型（密钥只返回 `hasApiKey` 与末四位掩码）、镜头模型目录、`version` 与每项的来源（`database` / `env` / `default`） |
-| `PUT /model-settings` | 保存设置，需要提交 `version`；版本不一致返回 409，`apiKey` 留空表示沿用已保存的密钥，`clearApiKey` 显式清空；保存后下一次任务立即生效 |
-| `POST /model-settings/test` | 用请求体中的值探测连通性（自定义模型打 `/models`、Mastra 打 `/health`、ComfyUI 打 `/queue`，8 秒超时），返回 `{ ok, latencyMs, message }`；不写库、不改生效配置，自定义模型密钥留空时沿用已保存的密钥 |
+| `GET /model-settings` | 当前模型设置：模型条目列表（每个条目自带 API 格式、请求地址、地址模式，密钥只返回 `hasApiKey` 与末四位掩码）、各环节默认模型、`version` |
+| `PUT /model-settings` | 保存设置，需要提交 `version`；版本不一致返回 409，条目 `apiKey` 留空表示沿用已保存的密钥，`clearApiKey` 显式清空，任何条目缺少密钥返回 400；保存后下一次任务立即生效 |
+| `POST /model-settings/test` | 用请求体中的 API 格式、请求地址与地址模式探测连通性（OpenAI 系与 DashScope 图像打 `/models`、DashScope 视频查任务接口，8 秒超时），返回 `{ ok, latencyMs, message }`；不写库，密钥留空且提供 `modelId` 时沿用该条目的已保存密钥 |
+| `POST /model-settings/available-models` | 拉取厂商可用模型列表，返回 `{ models, message }`；失败返回空列表与原因，不写库，同样支持留空密钥沿用已保存值 |
 
-模型配置的回退顺序是「数据库设置 → 环境变量 → 内置默认值」，因此 `MASTRA_ENGINE`、`MASTRA_VIDEO_SCRIPT_ENGINE`、`MASTRA_VIDEO_ANALYSIS_ENGINE`、`MASTRA_PRODUCT_VIEW_ENGINE`、`COMFYUI_VIDEO_RESOLUTION` 现在只是未被界面覆盖时的回退值。首次读取时若 `app_settings` 为空，只播种内置默认值（`version = 0` 表示从未保存过）。`GET /video-studio/meta` 的 `models` 字段返回各环节实际生效的引擎、来源、可选引擎与镜头模型目录，前端据此渲染选项。
+模型配置只来自数据库中的用户设置，不再从环境变量或内置模型回退，也没有单独的厂商连接实体。首次读取时若 `app_settings` 为空，只播种空模型列表与未配置的默认值（`version = 0` 表示从未保存过）。`GET /video-studio/meta` 的 `models` 字段返回四个环节的默认模型、视频模型目录与 `configured` 标记，前端据此渲染选项；未配置时提交任务返回 `MODEL_NOT_CONFIGURED`。升级前的「厂商连接 + 模型」由迁移 `UnifyModelEndpoints1798600000000` 转换为逐模型条目，模型沿用连接上的地址与密钥。
 
 ### 状态流转
 
@@ -96,7 +97,7 @@ pending → scripting → scripted → rendering → clips_ready → composing �
 
 - 创建任务时可提供 `userScript`（用户自备剧本，≤20000 字）：脚本步骤只做分镜化——严格保留剧情走向、关键台词、人物关系与结局，只把舞台提示改写成可拍摄的画面描述、把书面语台词做轻微口语化，并按设定时长合并或拆分镜头；`userScript` 与 `genreId` 互斥，同时传入会被校验拒绝。
 - 未提供剧本时传 `genreId` 进入短剧题材模式：`resolveVideoDramaOptions`（shared）按题材预设补全情绪基调、叙事人称、节奏与结尾引导，核心冲突可不填（由 Agent 按题材自拟一句话冲突），结果存入 `video_generations.drama_options`；自由创作该列为空。
-- 共 8 个题材预设（`VIDEO_DRAMA_GENRES`：都市情感、职场逆袭、悬疑反转、家庭伦理、搞笑段子、校园故事、穿越系统流、暖心正能量），每个预设含固定剧情节拍 `structure`、素材提示、默认风格与建议时长区间（前端预填）。成片时长上限 300 秒、默认 180 秒，HappyWan 单镜头不超过 45 秒；结尾引导不含"追更下集"，成片为单条作品。
+- 共 8 个题材预设（`VIDEO_DRAMA_GENRES`：都市情感、职场逆袭、悬疑反转、家庭伦理、搞笑段子、校园故事、穿越系统流、暖心正能量），每个预设含固定剧情节拍 `structure`、素材提示、默认风格与建议时长区间（前端预填）。成片时长上限 300 秒、默认 180 秒，单镜头不超过 45 秒且不超过视频模型声明的最大时长；结尾引导不含"追更下集"，成片为单条作品。
 - 脚本同时产出角色列表 `characters`（`name`、人设 `persona` 与已确认设定图地址 `imageUrl`，最多 6 个，存 `video_generations.characters`），`shots[].characterNames` 只能使用角色列表中的角色名；短剧题材第一个分段必须是 3 秒内的钩子，剧情可虚构但同一任务内人物身份、服装发型、时间线与称谓必须前后一致。
 - bot 脚本校验材料附上题材节拍、短剧选项、角色列表与结尾引导，检查节拍顺序、人物自洽与 `[待补充` 占位；自备剧本任务另附剧本原文，并额外检查分镜是否忠实于原文。
 
@@ -116,9 +117,10 @@ pending → scripting → scripted → rendering → clips_ready → composing �
 
 ### 角色设定图
 
-- 脚本第一次生成成功后自动为全部剧情角色生成第一版设定图（每个角色一张：同一张横向画布上从左到右画出正面、侧面、背面）；已经生成或上传过（`product_view_round` 不为 0）后不再自动生成，改写脚本不会重新生图。
+- 脚本完成时不自动生成设定图：只为每个剧情角色（每个角色一张：同一张横向画布上从左到右画出正面、侧面、背面）等待用户在“生成视频”页选择来源，可以逐个上传自己的图片，或让图像模型生成。生成按提交时选定的图像模型执行（模型标识写进任务数据），执行期间切换默认模型不影响已提交的轮次。
+- 生成只处理缺图角色：`POST /video-generations/:id/product-views` 省略 `characterNames` 时只为还没有设定图的角色各生成一张，指定 `characterNames` 时只重画这些角色；全部角色都已有图时返回 400。上传（`PUT /video-generations/:id/product-views`，multipart）在生成之前也可以进行，已上传的角色不参与生成。
 - 生成任务上的 `product_view_ids` 键为角色名，记录每个角色当前选用的设定图；`product_view_round` 是版本号，每次生成、上传、回选都带版本号做条件更新并加 1，防止并发覆盖，同一轮生成用 `jobId = <generationId>-views-<round>`。worker 发现版本号已变化时跳过过期任务。
-- 确认时把每个角色当前选用复制到 `product_views_confirmed_ids`；换一张设定图就自动退回未确认。未确认时提交镜头生成返回 409 `PRODUCT_VIEWS_NOT_CONFIRMED`。
+- 确认时把每个角色当前选用复制到 `product_views_confirmed_ids`；换一张设定图就自动退回未确认。未确认时提交镜头生成返回 409 `PRODUCT_VIEWS_NOT_CONFIRMED`。「已有图」与确认判定都以「选用记录存在且生成成功」为准，选用指向的记录缺失或未成功时按缺图处理；重写脚本后不在角色列表中的旧角色不再展示、不写入选用。
 - 镜头生成使用已确认的设定图：逐镜头模式按 `shots[].characterNames` 取该镜头出场角色的设定图，出场未标注时带全部角色；整段模式带全部角色。
 - 排队或执行中的设定图若所属任务已不在队列中（例如 worker 重启），对外显示为已中断的失败，可重新生成。
 
@@ -150,14 +152,11 @@ pending → scripting → scripted → rendering → clips_ready → composing �
 
 | 变量 | 作用 |
 | --- | --- |
-| `AGENT_PROVIDER` | 脚本与设定图引擎（`mock` / `mastra`） |
-| `MASTRA_VIDEO_SCRIPT_ENGINE`、`MASTRA_PRODUCT_VIEW_ENGINE` | 按能力覆盖 CLI（`agy` / `codex`），留空沿用 `MASTRA_ENGINE` |
 | `VIDEO_SCRIPT_TIMEOUT_MS` | 单次脚本生成超时，默认 300000 |
 | `PRODUCT_VIEW_TIMEOUT_MS` | 单次角色设定图生成超时，默认 1200000 |
 | `VIDEO_SCRIPT_AUTO_REVISE_ENABLED`、`VIDEO_SCRIPT_AUTO_REVISE_MIN_SCORE`、`VIDEO_SCRIPT_AUTO_REVISE_MAX_ROUNDS` | 脚本自动修订开关、分数线与最大轮数（默认关闭 / 80 / 2） |
-| `VIDEO_GEN_PROVIDER` | 镜头生成（`mock` / `comfyui`），同时决定合成器：`mock` 用占位合成器，其余用 FFmpeg |
 | `FFMPEG_PATH`、`FFPROBE_PATH`、`VIDEO_FONT_FILE` | 合成与抽帧使用的可执行文件、字幕字体（留空自动查找系统中文字体） |
-| `COMFYUI_API_URL`、`COMFYUI_VIDEO_RESOLUTION`、`COMFYUI_REQUEST_TIMEOUT_MS`、`COMFYUI_POLL_INTERVAL_MS`、`COMFYUI_GENERATION_TIMEOUT_MS`、`COMFYUI_MAX_VIDEO_BYTES` | ComfyUI 镜头生成的服务地址、未选择画质时的默认值、超时与轮询、产物大小上限 |
+| `VIDEO_GEN_REQUEST_TIMEOUT_MS`、`VIDEO_GEN_POLL_INTERVAL_MS`、`VIDEO_GEN_GENERATION_TIMEOUT_MS`、`VIDEO_GEN_MAX_BYTES` | 云端视频生成的请求超时、轮询间隔、最长等待与产物大小上限 |
 | `STORAGE_PROVIDER`、`STORAGE_LOCAL_DIR`、`OSS_*` | 媒体存储；`mock` 只存在进程内存中，`NODE_ENV=production` 或 `API_RUN_WORKERS=false` 时启动校验失败，必须用 `local`（共享目录）或 `oss` |
 | `API_RUN_WORKERS` | API 进程是否同时消费队列 |
 | `RAKAZO_REVIEW_TIMEOUT_MS` | 单次 bot 校验超时，默认 900000（脚本校验与分析校验共用） |
@@ -229,23 +228,24 @@ pending → scripting → scripted → rendering → clips_ready → composing �
 | `VIDEO_ANALYSIS_SCENE_THRESHOLD` | 镜头切换检测阈值（ffmpeg scene 分数 0.05–0.9，越小越敏感），默认 0.3 |
 | `VIDEO_DOWNLOAD_PROVIDER`、`VIDEO_DOWNLOAD_TIMEOUT_MS`、`YTDLP_PATH`、`YTDLP_COOKIES_FILE` | 按链接下载视频：`mock`（内置样例视频，默认）或 `ytdlp`；下载超时默认 600000，需要登录态的站点填写 Netscape 格式 cookies 文件 |
 | `FFMPEG_PATH`、`FFPROBE_PATH` | 抽帧使用的 ffmpeg / ffprobe |
-| `MASTRA_VIDEO_ANALYSIS_ENGINE`、`RAKAZO_VIDEO_ANALYSIS_BOT` | 分析使用的 Agent CLI（`agy` / `codex`，留空沿用 `MASTRA_ENGINE`）、分析校验使用的 bot |
+| `RAKAZO_VIDEO_ANALYSIS_BOT` | 分析校验使用的 bot；分析使用的文本模型在模型设置中选择 |
 
 ## 依赖
 
 - 业务模块：无。视频模块不 import 其他业务模块，只依赖自己的实体、接入层接口与 `packages/shared` 中的 schema。
-- 接入能力：`agent`（写脚本、分析视频、生成角色设定图）、`reviewer`（脚本校验与分析校验）、`video-gen`（ComfyUI 镜头生成）、`storage`（全部媒体读写）、`video-download`（按链接下载待分析的视频）。
+- 接入能力：`agent`（写脚本、分析视频）、`image-gen`（生成角色设定图）、`reviewer`（脚本校验与分析校验）、`video-gen`（云端视频镜头生成）、`storage`（全部媒体读写）、`video-download`（按链接下载待分析的视频）。
 
-## ComfyUI 镜头素材
+## 云端镜头素材
 
 `video-clips` 队列只在 `VideoWorkerModule` 注册，执行镜头生成，不阻塞 `video-studio` 的脚本任务。队列 `attempts=1`；查询与下载遇到可重试接入错误最多连续重试 3 次，耗尽后保留外部引用供下一次渲染恢复，付费提交不自动重试。
 
-- 新增 `video_clips` 实体及迁移：请求快照（固定版本与服务地址）、`inputHash`、唯一 `requestKey`、状态、prompt id、可取得的厂商 task id、`storageKey`。外部引用不作为 API 数据返回。
-- `POST /video-generations/:id/render` 可选 `clipAudio`、`regenerateClipIds`、`clipResolution`（480P / 720P / 1080P）与 `clipModel`（`happywan` / `happywan-prime`）。`clipAudio`、`clipResolution`、`clipModel` 未传时沿用该任务设置（存于 `video_generations.clip_audio` / `clip_resolution` / `clip_model`，为空表示沿用服务端默认），`clip_audio` 默认 false。每次渲染都生成镜头素材，提交前必须已确认角色设定图（首帧模式还需首帧图）。未知或执行中的素材不能勾选重做。
+- `video_clips` 保存请求快照（厂商、连接、远端模型、接口版本、画质、时长与图片哈希，不含密钥）、`inputHash`、唯一 `requestKey`、状态、外部任务 id 与 `storageKey`。外部引用不作为 API 数据返回。
+- `POST /video-generations/:id/render` 可选 `clipAudio`、`regenerateClipIds`、`clipResolution`（480P / 720P / 1080P）与 `clipModel`（模型设置中的视频模型标识）。未传时沿用该任务设置，为空时使用模型设置中的默认视频模型与默认画质。提交前必须已确认角色设定图（首帧模式还需首帧图），并按视频模型能力校验画质、时长、参考图数量、首帧与原生声音。未知或执行中的素材不能勾选重做。
 - 素材状态：`pending → submitting → running → generated → succeeded`；明确失败为 `failed`，提交不确定或远端记录丢失为 `unknown`。恢复 `submitting` / `unknown` 时先查询关联标识，禁止直接提交。
-- 同生成任务、同镜头序号、相同规范化生成输入复用素材；字幕文字不参与哈希。字幕开关只影响合成，不进入镜头提示词与哈希，切换时已有素材全部复用、不重新计费；脚本提示词要求负面提示词始终包含 `on-screen text, subtitles, captions, watermark`。明确重做创建新记录。素材路径 `video-studio/clips/<generationId>/<clipId>.mp4`，不绑定渲染 attempt。
-- 原生声音：`clipAudio` 为 true 时快照写入 `audio: true`，三种 HappyWan 工作流均开启音轨，提示词追加声音要求（环境声、动作声，无旁白与背景音乐）；关闭时快照不写 `audio` 字段，旧素材哈希不变、继续复用。开关变化会生成新素材并再次计费。
-- 文生视频为 `happywan-t2v-v2`，带首帧图为图生视频 `happywan-i2v-v1`，带参考图为参考图生视频 `happywan-r2v-v1`。HappyWan 只接受宽高比 0.4～2.5 的图片，提交前 `clips/clip-image-fitter` 把超出范围的设定图、参考图与首帧图居中补白边（ffmpeg）存到 `video-studio/clip-inputs/<generationId>/<原图 sha256>`，快照引用补边后的图；补边图按原图哈希缓存，重试不会改变请求哈希。画质与模型按任务选择，未选择时画质取 `COMFYUI_VIDEO_RESOLUTION`（默认 720P）、模型取 `happywan`；两者与配图（存储 key 与 sha256）写入素材请求快照，任一变化会生成新素材并再次计费。短于 2 秒的镜头生成 2 秒再裁切，其他小数时长向上取整，每段不超过 45 秒。
+- `unknown` 或提交超时的人工收尾：`POST /video-generations/:id/clips/:clipId/abandon` 由用户确认厂商侧没有产出后把素材条件更新为 `failed` 并写入说明，之后按既有流程重新生成；不会自动重提，重提仍可能被厂商计费。轮询回报保留已记录的失败原因，遇到未知状态时不清空 `error`。
+- 同生成任务、同镜头序号、相同规范化生成输入复用素材；字幕文字不参与哈希。字幕开关只影响合成，切换时已有素材全部复用、不重新计费。明确重做创建新记录。素材路径 `video-studio/clips/<generationId>/<clipId>.mp4`，不绑定渲染 attempt。
+- 原生声音：`clipAudio` 为 true 时快照写入 `audio: true`；所选视频模型必须声明支持原生声音，否则提交前返回 400。关闭时快照不写 `audio` 字段，旧素材哈希不变、继续复用。
+- 首版视频适配器使用阿里云百炼 DashScope Wan：有首帧与参考图时把首帧按参考图发送，保持提示词中「图1、图2…」编号一致；参考图超过模型上限时按「首帧、出场角色设定图、补充参考图」顺序保留前 N 张。宽高比超出模型范围的配图仍由 `clips/clip-image-fitter` 居中补白边（ffmpeg）后写入 `video-studio/clip-inputs/<generationId>/<原图 sha256>`。短于 2 秒的镜头生成 2 秒再裁切，其他小数时长向上取整，每段不超过 45 秒且不超过模型声明的最大时长。
 - 合成（`compose/`）：按投放比例输出 720x1280 / 1280x720 / 720x720、30fps；每个片段等比缩小后补黑边，不足时用末帧补齐、超出时裁到镜头时长，整段素材（`WHOLE_VIDEO_SHOT_INDEX`）铺满全片、字幕仍按镜头时间段切换。开启声音时逐片段保留原声（ffprobe 检测不到音轨的片段补静音并记警告），关闭时整片为静音 AAC 音轨。开启字幕烧录时用 `drawtext` 叠加在画面下方，关闭时不生成字幕滤镜与文本文件、也不需要字体；不加水印。镜头生成失败则渲染失败，不用静态图回退。
 - 结果未知时在 ComfyUI 核对原任务；history 为实例内历史，清理或重启可能使自动恢复失效。厂商 task id 仅在工作流输出可取得时保存。
 

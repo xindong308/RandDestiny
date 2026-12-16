@@ -13,20 +13,13 @@ export const VideoClipStatus = {
 } as const
 export type VideoClipStatus = (typeof VideoClipStatus)[keyof typeof VideoClipStatus]
 
-/** ComfyUI 镜头生成画质，对应 HappyWan 节点的 resolution */
+/** 镜头生成画质，由模型设置中的视频模型声明支持范围 */
 export const VideoClipResolution = {
   P480: '480P',
   P720: '720P',
   P1080: '1080P',
 } as const
 export type VideoClipResolution = (typeof VideoClipResolution)[keyof typeof VideoClipResolution]
-
-/** ComfyUI 镜头生成模型，对应 HappyWan 节点的 model */
-export const VideoClipModel = {
-  HAPPYWAN: 'happywan',
-  HAPPYWAN_PRIME: 'happywan-prime',
-} as const
-export type VideoClipModel = (typeof VideoClipModel)[keyof typeof VideoClipModel]
 
 /** 多镜头脚本的生成方式 */
 export const VideoClipSplitMode = {

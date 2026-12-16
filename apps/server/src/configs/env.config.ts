@@ -15,19 +15,6 @@ const optionalString = z
   .optional()
   .transform(v => v || undefined)
 
-/** Mastra 中执行 Agent 任务的 CLI */
-const mastraEngineSchema = z.enum(['agy', 'codex'])
-/** 引擎变量的空字符串视为未配置：留空时由模型设置与内置默认决定 */
-const mastraEngineOverride = z.preprocess(
-  v => (typeof v === 'string' && v.trim() === '' ? undefined : v),
-  mastraEngineSchema.optional(),
-)
-/** ComfyUI 画质的空字符串视为未配置：留空时由内置默认决定 */
-const comfyResolutionOverride = z.preprocess(
-  v => (typeof v === 'string' && v.trim() === '' ? undefined : v),
-  z.enum(['480P', '720P', '1080P']).optional(),
-)
-
 export const EnvSchema = z
   .object({
     NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
@@ -59,43 +46,24 @@ export const EnvSchema = z
     THROTTLE_TTL_MS: z.coerce.number().int().positive().default(60_000),
     THROTTLE_LIMIT: z.coerce.number().int().positive().default(100),
 
-    AGENT_PROVIDER: z.enum(['mock', 'mastra']).default('mock'),
-    VIDEO_GEN_PROVIDER: z.enum(['mock', 'comfyui']).default('mock'),
-    COMFYUI_API_URL: optionalString.pipe(z.url().optional()),
-    /** 任务未选择画质时的回退值；留空时用内置默认 720P */
-    COMFYUI_VIDEO_RESOLUTION: comfyResolutionOverride,
-    COMFYUI_REQUEST_TIMEOUT_MS: z.coerce.number().int().positive().default(120_000),
-    COMFYUI_POLL_INTERVAL_MS: z.coerce.number().int().min(1000).default(5000),
-    COMFYUI_GENERATION_TIMEOUT_MS: z.coerce.number().int().positive().default(3_900_000),
-    COMFYUI_MAX_VIDEO_BYTES: z.coerce
-      .number()
-      .int()
-      .positive()
-      .default(200 * 1024 * 1024),
     STORAGE_PROVIDER: z.enum(['mock', 'local', 'oss']).default('mock'),
     /** bot 校验（评分表）：mock 或 Rakazo */
     REVIEWER_PROVIDER: z.enum(['mock', 'rakazo']).default('mock'),
     /** 按链接下载视频（视频分析）：mock（内置样例视频）或 ytdlp（本机 yt-dlp） */
     VIDEO_DOWNLOAD_PROVIDER: z.enum(['mock', 'ytdlp']).default('mock'),
 
-    /** Mastra 服务地址（mastra dev 默认 http://localhost:4111），AGENT_PROVIDER=mastra 时必填 */
-    MASTRA_API_URL: optionalString.pipe(z.url().optional()),
-    /** Mastra 开启鉴权时填写，作为 Bearer token 发送；本地 mastra dev 留空 */
-    MASTRA_API_KEY: optionalString,
-    /** 承接 Agent 任务的 Mastra workflow（调用本机 agy CLI） */
-    MASTRA_AGY_WORKFLOW_ID: z.string().trim().min(1).default('agy-task'),
-    /** 承接 Agent 任务的 Mastra workflow（调用本机 codex CLI） */
-    MASTRA_CODEX_WORKFLOW_ID: z.string().trim().min(1).default('codex-task'),
-    /** 全局默认 CLI 的回退值：模型设置中保存过则以其为准，留空时回退到内置默认 agy */
-    MASTRA_ENGINE: mastraEngineOverride,
-    /** 按能力选择 CLI，留空沿用 MASTRA_ENGINE */
-    MASTRA_VIDEO_SCRIPT_ENGINE: mastraEngineOverride,
-    MASTRA_VIDEO_ANALYSIS_ENGINE: mastraEngineOverride,
-    MASTRA_PRODUCT_VIEW_ENGINE: mastraEngineOverride,
-    /** 单次 HTTP 请求的超时时间；workflow 本身的执行时长由各调用方的超时控制 */
-    MASTRA_REQUEST_TIMEOUT_MS: z.coerce.number().int().positive().default(30_000),
-    /** 轮询 workflow 运行状态的间隔 */
-    MASTRA_POLL_INTERVAL_MS: z.coerce.number().int().positive().default(3_000),
+    /** 云端视频生成的单次 HTTP 请求超时 */
+    VIDEO_GEN_REQUEST_TIMEOUT_MS: z.coerce.number().int().positive().default(120_000),
+    /** 云端视频任务的轮询间隔 */
+    VIDEO_GEN_POLL_INTERVAL_MS: z.coerce.number().int().min(1000).default(5_000),
+    /** 云端视频任务的最长等待时间 */
+    VIDEO_GEN_GENERATION_TIMEOUT_MS: z.coerce.number().int().positive().default(3_900_000),
+    /** 下载云端视频产物的大小上限 */
+    VIDEO_GEN_MAX_BYTES: z.coerce
+      .number()
+      .int()
+      .positive()
+      .default(200 * 1024 * 1024),
 
     /** Rakazo 服务地址，REVIEWER_PROVIDER=rakazo 时必填 */
     RAKAZO_URL: optionalString.pipe(z.url().optional()),
@@ -141,7 +109,7 @@ export const EnvSchema = z
     VIDEO_SCRIPT_AUTO_REVISE_MIN_SCORE: z.coerce.number().int().min(0).max(100).default(80),
     /** 单个生成任务最多由 bot 校验自动触发的修订轮数（0 表示不自动修订） */
     VIDEO_SCRIPT_AUTO_REVISE_MAX_ROUNDS: z.coerce.number().int().min(0).max(10).default(2),
-    /** ffmpeg / ffprobe 可执行文件：镜头合成（VIDEO_GEN_PROVIDER 非 mock）、关键帧抽取与配图补边使用 */
+    /** ffmpeg / ffprobe 可执行文件：镜头合成、关键帧抽取与配图补边使用 */
     FFMPEG_PATH: z.string().trim().min(1).default('ffmpeg'),
     FFPROBE_PATH: z.string().trim().min(1).default('ffprobe'),
     /** 镜头合成烧录字幕使用的字体文件，留空时自动查找系统中文字体 */
@@ -215,34 +183,6 @@ export const EnvSchema = z
           path: ['OSS_PREFIX'],
           message: '对象前缀不能包含空段、路径跳转或控制字符',
         })
-    }
-    if (env.VIDEO_GEN_PROVIDER === 'comfyui') {
-      if (
-        !env.COMFYUI_API_URL ||
-        !/^https?:\/\//.test(env.COMFYUI_API_URL) ||
-        (env.COMFYUI_API_URL &&
-          (new URL(env.COMFYUI_API_URL).username || new URL(env.COMFYUI_API_URL).password))
-      ) {
-        ctx.addIssue({
-          code: 'custom',
-          path: ['COMFYUI_API_URL'],
-          message: 'comfyui 需要不含凭据的 HTTP(S) 地址',
-        })
-      }
-      if (env.STORAGE_PROVIDER === 'mock') {
-        ctx.addIssue({
-          code: 'custom',
-          path: ['STORAGE_PROVIDER'],
-          message: 'comfyui 需要持久化存储，请使用 local 或 oss',
-        })
-      }
-    }
-    if (env.AGENT_PROVIDER === 'mastra' && !env.MASTRA_API_URL) {
-      ctx.addIssue({
-        code: 'custom',
-        path: ['MASTRA_API_URL'],
-        message: 'AGENT_PROVIDER=mastra 时必须配置',
-      })
     }
     if (env.REVIEWER_PROVIDER === 'rakazo') {
       for (const key of ['RAKAZO_URL', 'RAKAZO_API_KEY'] as const) {

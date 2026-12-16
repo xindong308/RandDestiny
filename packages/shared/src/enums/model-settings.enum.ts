@@ -1,43 +1,38 @@
 /**
  * @file 模型设置枚举
- * @description 定义可单独配置模型的环节、Agent 执行引擎、配置来源与连通性测试目标；前后端共用同一份取值。
+ * @description 定义模型类型、可单独配置模型的环节、模型 API 格式与请求地址模式；前后端共用同一份取值，不再有厂商连接或厂商预设。
  */
 
-/** 可以单独指定模型或执行引擎的环节 */
+/** 模型类型：文本大模型、图像模型与视频模型 */
+export const ModelKind = {
+  LLM: 'llm',
+  IMAGE: 'image',
+  VIDEO: 'video',
+} as const
+export type ModelKind = (typeof ModelKind)[keyof typeof ModelKind]
+
+/** 可以单独指定默认模型的环节 */
 export const ModelSettingCapability = {
   VIDEO_SCRIPT: 'video-script',
   VIDEO_ANALYSIS: 'video-analysis',
   PRODUCT_VIEWS: 'product-views',
+  CLIP_GENERATION: 'clip-generation',
 } as const
 export type ModelSettingCapability =
   (typeof ModelSettingCapability)[keyof typeof ModelSettingCapability]
 
-/** Agent 执行引擎：本机 CLI */
-export const AgentEngineId = {
-  AGY: 'agy',
-  CODEX: 'codex',
+/** 模型 API 格式：决定请求协议、base 模式下拼接的标准路径与可用的模型类型 */
+export const ModelApiFormat = {
+  OPENAI_CHAT: 'openai-chat-completions',
+  OPENAI_IMAGES: 'openai-images',
+  DASHSCOPE_IMAGE: 'dashscope-image',
+  DASHSCOPE_VIDEO: 'dashscope-video',
 } as const
-export type AgentEngineId = (typeof AgentEngineId)[keyof typeof AgentEngineId]
+export type ModelApiFormat = (typeof ModelApiFormat)[keyof typeof ModelApiFormat]
 
-/** 某项配置的实际来源，用于在界面上说明改动是否真的生效 */
-export const ModelSettingSource = {
-  /** 数据库中的设置 */
-  DATABASE: 'database',
-  /** 环境变量 */
-  ENV: 'env',
-  /** 内置默认值 */
-  DEFAULT: 'default',
+/** 请求地址模式：full 按原样请求，base 由系统按格式拼接标准路径 */
+export const ModelEndpointMode = {
+  FULL: 'full',
+  BASE: 'base',
 } as const
-export type ModelSettingSource = (typeof ModelSettingSource)[keyof typeof ModelSettingSource]
-
-/** 连通性测试的目标 */
-export const ModelConnectionTarget = {
-  /** 自定义大模型（OpenAI 兼容接口） */
-  CUSTOM_MODEL: 'custom-model',
-  /** 本地 Mastra 服务 */
-  MASTRA: 'mastra',
-  /** 本地 ComfyUI */
-  COMFYUI: 'comfyui',
-} as const
-export type ModelConnectionTarget =
-  (typeof ModelConnectionTarget)[keyof typeof ModelConnectionTarget]
+export type ModelEndpointMode = (typeof ModelEndpointMode)[keyof typeof ModelEndpointMode]

@@ -117,7 +117,7 @@ describe('VideoStudioProcessor', () => {
   let events: EventEmitter2
   let settled: VideoScriptSettledEvent[]
   let productViews: {
-    startInitialQuietly: jest.Mock
+    generate: jest.Mock
     confirmedCharacterViews: jest.Mock
   }
   let referenceImages: { loadForRender: jest.Mock }
@@ -167,7 +167,7 @@ describe('VideoStudioProcessor', () => {
     reviewQueue = new FakeQueue()
     settled = []
     productViews = {
-      startInitialQuietly: jest.fn(async () => undefined),
+      generate: jest.fn(),
       confirmedCharacterViews: jest.fn(async () => ({
         林小满: {
           key: 'lin-view.png',
@@ -239,7 +239,7 @@ describe('VideoStudioProcessor', () => {
       expect(draft.mock.calls[1]?.[0].prompt).not.toContain('成片不烧录字幕')
     })
 
-    it('脚本成功后提交 bot 校验并初始化角色设定图任务', async () => {
+    it('脚本成功后提交 bot 校验，不自动生成角色设定图', async () => {
       const row = generations.seed(generationRow({}))
       await processor.process(job(JobName.STUDIO_SCRIPT, { generationId: row.id, attempt: 1 }))
 
@@ -248,7 +248,7 @@ describe('VideoStudioProcessor', () => {
         { generationId: row.id, reviewAttempt: 1 },
         expect.objectContaining({ jobId: `${row.id}-script-review-1` }),
       )
-      expect(productViews.startInitialQuietly).toHaveBeenCalledWith(row.id)
+      expect(productViews.generate).not.toHaveBeenCalled()
     })
 
     it('短剧任务把剧情配置注入提示词，自由创作不注入', async () => {
@@ -392,7 +392,7 @@ describe('VideoStudioProcessor', () => {
           scriptReviewScorecard: { revisedTarget: target, reviewedAt, issues: [{ ref: 'S2' }] },
         })
         expect(row.scriptReviewScorecard).not.toHaveProperty('productionHash')
-        expect(productViews.startInitialQuietly).not.toHaveBeenCalled()
+        expect(productViews.generate).not.toHaveBeenCalled()
         expect(clipJobs.generate).not.toHaveBeenCalled()
         expect(settled).toEqual([])
         expect(reviewQueue.jobs).toHaveLength(0)

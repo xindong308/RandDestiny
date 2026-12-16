@@ -1,9 +1,10 @@
 /**
  * @file mock 适配器测试
- * @description 验证 Agent mock 适配器的确定性与关键约束（脚本草稿确定性、镜头不带视角与角色设定图生成确定的 PNG 等）。
+ * @description 验证 Agent 与图像生成 mock 适配器的确定性：相同输入得到相同输出，不同输入得到不同结果。
  */
 import { sniffImage } from '@utils/image.util'
 import { MockAgentAdapter } from '../agent/adapters/mock.adapter'
+import { MockImageGenAdapter } from '../image-gen/adapters/mock.adapter'
 
 describe('MockAgentAdapter', () => {
   const scriptInput = (prompt: string) => ({
@@ -30,19 +31,21 @@ describe('MockAgentAdapter', () => {
     expect(shots.length).toBeGreaterThan(0)
     expect(shots.every(shot => !('view' in shot))).toBe(true)
   })
+})
 
-  it('generateProductViews 生成一张确定性的纯色 PNG 设定图，随产品说明与修改意见变化', async () => {
-    const agent = new MockAgentAdapter()
+describe('MockImageGenAdapter', () => {
+  it('生成一张确定性的纯色 PNG 设定图，随角色说明与修改意见变化', async () => {
+    const adapter = new MockImageGenAdapter()
     const input = { idempotencyKey: 'k', productDescription: '耳机', timeoutMs: 1_000 }
-    const a = await agent.generateProductViews(input)
-    const b = await agent.generateProductViews(input)
+    const a = await adapter.generateCharacterSheet(input)
+    const b = await adapter.generateCharacterSheet(input)
     expect(a).toEqual(b)
     expect(a.engine).toBe('mock')
     expect(a.image.extension).toBe('png')
     expect(sniffImage(a.image.bytes)?.extension).toBe('png')
-    const other = await agent.generateProductViews({ ...input, productDescription: '音箱' })
+    const other = await adapter.generateCharacterSheet({ ...input, productDescription: '音箱' })
     expect(other.image.bytes.equals(a.image.bytes)).toBe(false)
-    const noted = await agent.generateProductViews({ ...input, note: '更亮' })
+    const noted = await adapter.generateCharacterSheet({ ...input, note: '更亮' })
     expect(noted.image.bytes.equals(a.image.bytes)).toBe(false)
   })
 })

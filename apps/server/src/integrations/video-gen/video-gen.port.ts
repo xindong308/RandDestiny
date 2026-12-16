@@ -1,11 +1,10 @@
 /**
  * @file 异步视频素材生成接口
- * @description 业务模块持久化请求快照与任务引用；适配器负责提交、核对状态与下载，禁止隐式重提付费任务。画质与模型由调用方按任务选择（模型是模型设置目录中的标识，未选择时由调用方按目录默认值解析后传入），快照只记录标识本身；audio 为 true 时生成画面原生声音，快照只在开启时记录该字段（缺省即静音，旧快照哈希不变）；带首帧图片时为图生视频、带参考图时为参考图生视频（两者互斥），快照只记录图片位置与哈希，字节在提交时由调用方另行提供。
+ * @description 业务模块持久化请求快照与任务引用；适配器负责提交、核对状态与下载，禁止隐式重提付费任务。画质与模型由调用方按任务选择（模型是模型设置目录中的标识，未选择时由调用方按默认值解析后传入），快照记录厂商、任务地址、远端模型、接口版本与图片哈希，不包含 API key。
  */
 import { z } from 'zod'
 import {
   VideoAspectRatio,
-  VideoClipModel,
   VideoClipModelIdSchema,
   VideoClipResolution,
   VideoClipStatus,
@@ -13,6 +12,7 @@ import {
 import type { EngineInfo } from '../integration.types'
 
 export const VIDEO_GEN_PORT = Symbol('VIDEO_GEN_PORT')
+
 /** 快照中的图片：只记录存储位置与内容哈希 */
 export const VideoGenImageRefSchema = z.object({
   key: z.string().min(1).max(300),
@@ -45,38 +45,40 @@ export const VideoGenInputSchema = VideoGenInputObjectSchema.refine(
   EXCLUSIVE_GUIDES_ERROR,
 )
 export type VideoGenInput = z.infer<typeof VideoGenInputSchema>
+
+/** 云端视频请求快照：不包含 API key，重试时按模型标识重新解析密钥 */
 export const VideoGenRequestSchema = VideoGenInputObjectSchema.extend({
-  provider: z.enum(['mock', 'comfyui']),
-  endpoint: z.string(),
-  workflowVersion: z.string(),
+  provider: z.enum(['mock', 'dashscope']),
+  /** 任务创建地址：条目为 full 模式时是完整 URL，base 模式时已拼好标准路径 */
+  endpoint: z.string().min(1),
+  /** 任务查询根地址，用于轮询与取结果 */
+  apiRoot: z.string().min(1),
+  remoteModel: z.string().min(1),
+  apiVersion: z.string().min(1),
+  model: VideoClipModelIdSchema,
+  resolution: z.enum(VideoClipResolution),
 }).refine(exclusiveGuides, EXCLUSIVE_GUIDES_ERROR)
 export type VideoGenRequest = z.infer<typeof VideoGenRequestSchema>
 
-/** 结果保存方式升级不改变生成内容；返回可复用的旧快照，不修改已提交任务。 */
-export function compatibleVideoGenRequests(request: VideoGenRequest): VideoGenRequest[] {
-  return request.provider === 'comfyui' && request.workflowVersion === 'happywan-t2v-v2'
-    ? [request, { ...request, workflowVersion: 'happywan-t2v-v1' }]
-    : [request]
-}
-
 export interface VideoGenSpec {
   resolution: VideoClipResolution
-  /** 模型设置目录中的镜头模型标识 */
-  model: string
+  /** 模型设置目录中的镜头模型标识；旧快照可能没有记录 */
+  model: string | null
 }
 
-/** 旧快照未记录分辨率时按 720P、未记录模型时按内置默认模型生成，恢复与展示须沿用 */
+/** 旧快照未记录分辨率时按 720P 生成；未记录模型时返回 null，由页面按「未记录模型」展示 */
 export function resolveVideoGenSpec(
   input: Pick<VideoGenInput, 'resolution' | 'model'>,
 ): VideoGenSpec {
   return {
     resolution: input.resolution ?? VideoClipResolution.P720,
-    model: input.model ?? VideoClipModel.HAPPYWAN,
+    model: input.model ?? null,
   }
 }
 
 export function describeVideoGenRequest(request: VideoGenRequest): VideoGenSpec | null {
-  return request.provider === 'mock' ? null : resolveVideoGenSpec(request)
+  if (request.provider === 'mock') return null
+  return resolveVideoGenSpec(request)
 }
 
 export interface VideoGenAssets {
@@ -94,11 +96,10 @@ export interface VideoGenStatus {
   providerTaskId?: string
   error?: string
 }
+
 export interface VideoGenPort {
   readonly engine: EngineInfo
-  /** 未按任务选择时使用的画质与模型；mock 为 null */
-  readonly defaults: VideoGenSpec | null
-  prepare(input: VideoGenInput): VideoGenRequest
+  prepare(input: VideoGenInput): Promise<VideoGenRequest>
   /** 请求带首帧或参考图时，assets 中必须是与快照哈希一致的图片字节 */
   submit(request: VideoGenRequest, requestId: string, assets?: VideoGenAssets): Promise<string>
   findSubmission(request: VideoGenRequest, requestId: string): Promise<string | null>

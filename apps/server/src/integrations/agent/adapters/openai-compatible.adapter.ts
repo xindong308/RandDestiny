@@ -1,13 +1,15 @@
 /**
- * @file OpenAI 兼容大模型适配器
- * @description 通过 POST {baseUrl}/chat/completions 完成短剧脚本编写与视频分析：要求模型返回 JSON（response_format），再从回复文本中提取 JSON 并按调用方给出的 JSON Schema 校验顶层结构与必填字段；参考图片与关键帧以 base64 data URL 随消息传入。只接管脚本与分析，角色设定图仍由原适配器处理；自定义模型配置在每次调用时读取，不保存启动时的快照。
+ * @file OpenAI 兼容文本模型适配器
+ * @description 完成短剧脚本编写与视频分析：按条目的 API 格式与请求地址发起 Chat Completions 请求（full 模式原样使用、base 模式拼接 /chat/completions），要求模型返回 JSON（response_format），再从回复文本中提取 JSON 并按调用方给出的 JSON Schema 校验顶层结构与必填字段；参考图片与关键帧以 base64 data URL 随消息传入。模型、接口地址与密钥在每次调用时从 MODEL_RUNTIME 读取，不保存启动时的快照。
  */
+import { ModelApiFormat } from '@knowframe/shared'
 import { z } from 'zod'
 import { IntegrationError, describeNetworkError } from '../../integration.error'
 import type { EngineInfo, ImageAsset } from '../../integration.types'
+import { modelRequestUrl } from '../../model-endpoint'
+import type { ModelRuntime } from '../../model-runtime.port'
 import {
   AgentCapability,
-  type AgentCustomModelConfig,
   type AnalyzeVideoInput,
   type DraftVideoScriptInput,
   type DraftVideoScriptResult,
@@ -15,9 +17,9 @@ import {
 } from '../agent.port'
 
 const CAPABILITY = 'agent'
-/** 自定义模型在引擎信息中的 id；label 用当前模型名 */
-const CUSTOM_ENGINE_ID = 'custom'
-const DEFAULT_ENGINE_LABEL = '自定义大模型'
+/** 云端模型在引擎信息中的 id；label 用当前模型名 */
+const CLOUD_ENGINE_ID = 'cloud'
+const DEFAULT_ENGINE_LABEL = '云端文本模型'
 /** 数据库列 scriptEngine / renderEngine 的长度上限 */
 const ENGINE_NAME_MAX = 64
 const EXCERPT_LENGTH = 300
@@ -51,8 +53,8 @@ const ChatCompletionSchema = z.object({
 })
 
 export interface OpenAiCompatibleOptions {
-  /** 每次调用按能力读取当前的自定义模型配置 */
-  resolveConfig: (capability: AgentCapability) => AgentCustomModelConfig
+  /** 每次调用按能力读取当前的文本模型配置 */
+  runtime: ModelRuntime
   /** 单次请求的最长时间上限；默认完全使用调用方给出的超时 */
   maxTimeoutMs?: number
 }
@@ -109,14 +111,14 @@ export function parseStructuredOutput(
   try {
     raw = JSON.parse(extractJson(text))
   } catch (error) {
-    throw new IntegrationError(CAPABILITY, `自定义大模型返回的不是 JSON：${excerpt(text)}`, false, {
+    throw new IntegrationError(CAPABILITY, `云端文本模型返回的不是 JSON：${excerpt(text)}`, false, {
       cause: error,
     })
   }
   if (!isPlainObject(raw)) {
     throw new IntegrationError(
       CAPABILITY,
-      `自定义大模型没有返回 JSON 对象：${excerpt(text)}`,
+      `云端文本模型没有返回 JSON 对象：${excerpt(text)}`,
       false,
     )
   }
@@ -124,7 +126,7 @@ export function parseStructuredOutput(
   if (missing.length > 0) {
     throw new IntegrationError(
       CAPABILITY,
-      `自定义大模型输出不符合约定，缺少字段：${missing.join('、')}`,
+      `云端文本模型输出不符合约定，缺少字段：${missing.join('、')}`,
       false,
     )
   }
@@ -173,14 +175,21 @@ export class OpenAiCompatibleAgentAdapter {
   }
 
   private engineInfo(capability: AgentCapability): EngineInfo {
-    const { model } = this.options.resolveConfig(capability)
-    return { id: CUSTOM_ENGINE_ID, label: model || DEFAULT_ENGINE_LABEL }
+    const config = this.configOf(capability)
+    return { id: CLOUD_ENGINE_ID, label: config?.model || DEFAULT_ENGINE_LABEL }
   }
 
   /** 记入业务记录的引擎名：带上模型名便于回溯本次用的哪个模型 */
   private engineName(capability: AgentCapability): string {
-    const { model } = this.options.resolveConfig(capability)
-    return model ? `${CUSTOM_ENGINE_ID}:${model}`.slice(0, ENGINE_NAME_MAX) : CUSTOM_ENGINE_ID
+    const config = this.configOf(capability)
+    return config?.model
+      ? `${CLOUD_ENGINE_ID}:${config.model}`.slice(0, ENGINE_NAME_MAX)
+      : CLOUD_ENGINE_ID
+  }
+
+  /** 读取当前能力的模型配置；未配置时返回 null，由调用处转换为统一接入错误 */
+  private configOf(capability: AgentCapability) {
+    return this.options.runtime.currentAgentModel(capability)
   }
 
   private async complete(input: {
@@ -189,10 +198,20 @@ export class OpenAiCompatibleAgentAdapter {
     images: { label: string; image: ImageAsset }[]
     timeoutMs: number
   }): Promise<string> {
-    const config = this.options.resolveConfig(input.capability)
-    if (!config.baseUrl || !config.model) {
-      throw new IntegrationError(CAPABILITY, '自定义大模型尚未配置接口地址或模型名', false)
+    const config = this.options.runtime.currentAgentModel(input.capability)
+    if (!config) {
+      throw new IntegrationError(
+        CAPABILITY,
+        '尚未配置该环节使用的云端文本模型或模型密钥，请先到模型设置中完成配置',
+        false,
+      )
     }
+    if (config.apiFormat !== ModelApiFormat.OPENAI_CHAT)
+      throw new IntegrationError(
+        CAPABILITY,
+        `文本模型「${config.label}」的 API 格式不是 OpenAI Chat Completions，无法用于文本生成`,
+        false,
+      )
     const timeoutMs = this.options.maxTimeoutMs
       ? Math.min(input.timeoutMs, this.options.maxTimeoutMs)
       : input.timeoutMs
@@ -211,7 +230,7 @@ export class OpenAiCompatibleAgentAdapter {
 
     let response: Response
     try {
-      response = await fetch(`${config.baseUrl.replace(/\/+$/, '')}/chat/completions`, {
+      response = await fetch(modelRequestUrl(config), {
         method: 'POST',
         headers,
         body: JSON.stringify({
@@ -230,9 +249,9 @@ export class OpenAiCompatibleAgentAdapter {
       throw new IntegrationError(
         CAPABILITY,
         timeout
-          ? `自定义大模型请求超时（${timeoutMs}ms）`
-          : `无法连接自定义大模型：${describeNetworkError(error)}`,
-        !timeout,
+          ? `云端文本模型请求超时（${timeoutMs}ms）`
+          : `无法连接云端文本模型：${describeNetworkError(error)}`,
+        true,
         { cause: error },
       )
     }
@@ -242,7 +261,7 @@ export class OpenAiCompatibleAgentAdapter {
       const retryable = response.status === 408 || response.status === 429 || response.status >= 500
       throw new IntegrationError(
         CAPABILITY,
-        `自定义大模型返回 HTTP ${response.status}：${detail}`,
+        `云端文本模型返回 HTTP ${response.status}：${detail}`,
         retryable,
       )
     }
@@ -251,7 +270,7 @@ export class OpenAiCompatibleAgentAdapter {
     try {
       raw = await response.json()
     } catch (error) {
-      throw new IntegrationError(CAPABILITY, '自定义大模型返回的不是合法 JSON 响应', true, {
+      throw new IntegrationError(CAPABILITY, '云端文本模型返回的不是合法 JSON 响应', true, {
         cause: error,
       })
     }
@@ -259,7 +278,7 @@ export class OpenAiCompatibleAgentAdapter {
     if (!parsed.success) {
       throw new IntegrationError(
         CAPABILITY,
-        `自定义大模型响应结构不符合预期：${z.prettifyError(parsed.error)}`,
+        `云端文本模型响应结构不符合预期：${z.prettifyError(parsed.error)}`,
         false,
       )
     }
@@ -269,7 +288,7 @@ export class OpenAiCompatibleAgentAdapter {
         ? rawContent
         : (rawContent ?? []).map(part => part.text ?? '').join('')
     if (!text.trim()) {
-      throw new IntegrationError(CAPABILITY, '自定义大模型返回了空内容', false)
+      throw new IntegrationError(CAPABILITY, '云端文本模型返回了空内容', false)
     }
     return text
   }

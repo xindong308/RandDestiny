@@ -12,6 +12,8 @@ import {
   DramaNarrativePerson,
   DramaPace,
   DramaEndingCtaId,
+  ModelApiFormat,
+  ModelEndpointMode,
   VideoGenerationStatus,
 } from '@knowframe/shared'
 import { JobName } from '@enums/queue.enum'
@@ -85,15 +87,43 @@ describe('VideoGenerationService', () => {
   let referenceImages: { hasFirstFrame: jest.Mock; loadForRender: jest.Mock }
   let modelSettings: ModelRuntimeConfig
 
-  /** 用户保存过的设置：脚本用 agy、其余跟随全局默认 codex，目录里只有一个自定义模型 */
+  /** 用户保存过的设置：脚本使用文本模型，镜头目录里有一个视频模型 */
   const SAVED_SETTINGS: ModelSettingsRecord = {
     settings: {
-      defaultEngine: 'codex',
-      engines: { 'video-script': 'agy', 'video-analysis': null, 'product-views': null },
-      customModels: { 'video-script': null, 'video-analysis': null },
-      clipModels: [{ id: 'wan-fast', label: '万相快速版', resolutions: ['720P', '1080P'] }],
+      models: [
+        {
+          id: 'gpt-4o-mini',
+          label: 'GPT-4o mini',
+          kind: 'llm',
+          model: 'gpt-4o-mini',
+          apiFormat: ModelApiFormat.OPENAI_CHAT,
+          endpoint: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+          endpointMode: ModelEndpointMode.BASE,
+        },
+        {
+          id: 'wan-fast',
+          label: '万相快速版',
+          kind: 'video',
+          model: 'wan2.7-r2v',
+          apiFormat: ModelApiFormat.DASHSCOPE_VIDEO,
+          endpoint: 'https://dashscope.aliyuncs.com',
+          endpointMode: ModelEndpointMode.BASE,
+          resolutions: ['720P', '1080P'],
+          maxDurationSec: 15,
+          maxReferenceImages: 5,
+          supportsFirstFrame: true,
+          supportsAudio: false,
+        },
+      ],
+      defaults: {
+        'video-script': 'gpt-4o-mini',
+        'video-analysis': null,
+        'product-views': null,
+        'clip-generation': 'wan-fast',
+        clipResolution: '720P',
+      },
     },
-    apiKey: null,
+    modelKeys: { 'gpt-4o-mini': 'sk-test', 'wan-fast': 'sk-test' },
     version: 1,
     updatedAt: new Date('2026-01-01T00:00:00.000Z'),
   }
@@ -108,10 +138,7 @@ describe('VideoGenerationService', () => {
       hasFirstFrame: jest.fn(async () => true),
       loadForRender: jest.fn(async () => ({ references: [] })),
     }
-    modelSettings = new ModelRuntimeConfig(
-      { load: async () => SAVED_SETTINGS } as never,
-      fakeConfig({ MASTRA_ENGINE: 'agy', COMFYUI_VIDEO_RESOLUTION: '720P' }),
-    )
+    modelSettings = new ModelRuntimeConfig({ load: async () => SAVED_SETTINGS } as never)
     jest.spyOn(Logger.prototype, 'log').mockImplementation()
     repository = new InMemoryRepository<VideoGenerationEntity>()
     queue = new FakeQueue()
@@ -574,25 +601,34 @@ describe('VideoGenerationService', () => {
       renderEngine: { id: 'mock', label: expect.any(String) },
     })
     expect(meta.models).toMatchObject({
-      defaultEngine: 'codex',
-      effectiveEngines: {
-        'video-script': 'agy',
-        'video-analysis': 'codex',
-        'product-views': 'codex',
+      scriptModel: {
+        id: 'gpt-4o-mini',
+        label: 'GPT-4o mini',
+        apiFormat: ModelApiFormat.OPENAI_CHAT,
       },
-      sources: {
-        defaultEngine: 'database',
-        'video-script': 'database',
-        'video-analysis': 'database',
-        'product-views': 'database',
-        clipModels: 'database',
-      },
-      customModel: { enabled: false, model: null, hasApiKey: false },
+      analysisModel: null,
+      productViewModel: null,
       defaultClipModel: 'wan-fast',
       defaultClipResolution: '720P',
+      configured: {
+        'video-script': true,
+        'video-analysis': false,
+        'product-views': false,
+        'clip-generation': true,
+      },
     })
     expect(meta.models.clipModels).toEqual([
-      { id: 'wan-fast', label: '万相快速版', resolutions: ['720P', '1080P'] },
+      {
+        id: 'wan-fast',
+        label: '万相快速版',
+        model: 'wan2.7-r2v',
+        apiFormat: ModelApiFormat.DASHSCOPE_VIDEO,
+        resolutions: ['720P', '1080P'],
+        maxDurationSec: 15,
+        maxReferenceImages: 5,
+        supportsFirstFrame: true,
+        supportsAudio: false,
+      },
     ])
   })
 
@@ -702,18 +738,18 @@ describe('VideoGenerationService', () => {
     await reviewDraft(row)
     const result = await service.render(row.id, {
       clipResolution: '1080P',
-      clipModel: 'happywan-prime',
+      clipModel: 'wan-fast',
     })
-    expect(result).toMatchObject({ clipResolution: '1080P', clipModel: 'happywan-prime' })
+    expect(result).toMatchObject({ clipResolution: '1080P', clipModel: 'wan-fast' })
     expect(clips.validateRender).toHaveBeenCalledWith(
-      expect.objectContaining({ clipResolution: '1080P', clipModel: 'happywan-prime' }),
+      expect.objectContaining({ clipResolution: '1080P', clipModel: 'wan-fast' }),
       [],
     )
     clipQueue.states.clear()
     await service.render(row.id, { clipResolution: '480P' })
     expect(repository.rows.get(row.id)).toMatchObject({
       clipResolution: '480P',
-      clipModel: 'happywan-prime',
+      clipModel: 'wan-fast',
     })
   })
   it('镜头生成方式与引导方式随渲染保存；首帧模式缺少首帧图时返回 INVALID_STATE', async () => {

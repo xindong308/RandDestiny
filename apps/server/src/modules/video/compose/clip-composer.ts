@@ -1,6 +1,6 @@
 /**
  * @file 镜头合成器接口
- * @description 视频模块内部的镜头合成契约与注入 token：把 video-gen 生成并持久化的镜头素材按脚本时间轴拼接、按开关烧录字幕，并按开关保留素材原生声音或输出静音音轨，返回 mp4 字节供调用方写入存储。实现（ffmpeg、mock）由 ClipComposeModule 按 VIDEO_GEN_PROVIDER 选择；不生成画面、不调用外部服务。
+ * @description 视频模块内部的镜头合成契约与注入 token：把 video-gen 生成并持久化的镜头素材按脚本时间轴拼接、按开关烧录字幕，并按开关保留素材原生声音或输出静音音轨，返回 mp4 字节供调用方写入存储。生产实现为 ffmpeg，mock 只用于测试；不生成画面、不调用外部服务。
  */
 import type { VideoEdit, VideoAspectRatio, VideoShot } from '@knowframe/shared'
 import type { EngineInfo } from '@integrations/integration.types'

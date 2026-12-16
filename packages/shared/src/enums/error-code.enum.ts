@@ -10,6 +10,8 @@ export const ErrorCode = {
   NOT_FOUND: 'NOT_FOUND',
   /** 当前状态不允许该操作 */
   INVALID_STATE: 'INVALID_STATE',
+  /** 任务依赖的模型或厂商连接尚未配置 */
+  MODEL_NOT_CONFIGURED: 'MODEL_NOT_CONFIGURED',
   /** 产品三视图尚未人工确认，不能生成视频 */
   PRODUCT_VIEWS_NOT_CONFIRMED: 'PRODUCT_VIEWS_NOT_CONFIRMED',
   /** 请求过于频繁 */

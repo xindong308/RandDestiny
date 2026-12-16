@@ -1,6 +1,6 @@
 /**
  * @file 模拟镜头合成器
- * @description VIDEO_GEN_PROVIDER=mock 时使用（mock 生成的镜头本身就是不可播放的占位字节）：不调用任何本地命令，按素材、字幕、时长、声音开关与字幕烧录开关生成确定性的占位字节，用于本地开发与离线测试。
+ * @description 单元测试使用（mock 生成的镜头本身就是不可播放的占位字节）：不调用任何本地命令，按素材、字幕、时长、声音开关与字幕烧录开关生成确定性的占位字节。
  */
 import { createHash } from 'crypto'
 import type { EngineInfo } from '@integrations/integration.types'

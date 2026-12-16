@@ -6,23 +6,31 @@
 
 | 能力     | 目录              | 注入 token            | 使用方 | 用途                                                              | 当前适配器                                       | 后续可接入             |
 | -------- | ----------------- | --------------------- | ------ | ----------------------------------------------------------------- | ------------------------------------------------ | ---------------------- |
-| Agent    | `agent/`          | `AGENT_PORT`          | video  | 短剧脚本编写、视频分析、角色设定图生成（每项能力可选 agy / codex，脚本与分析可改走自定义大模型） | mock、mastra + 组合（自定义大模型）              | 其他 Agent 框架        |
+| Agent    | `agent/`          | `AGENT_PORT`          | video  | 短剧脚本编写、视频分析                                            | mock（仅测试）、OpenAI 兼容云端文本模型          | 其他文本模型协议       |
+| 图像生成 | `image-gen/`      | `IMAGE_GEN_PORT`      | video  | 角色三视图设定图生成与编辑                                        | mock（仅测试）、DashScope、OpenAI Images        | 其他图像模型           |
 | bot 校验 | `reviewer/`       | `REVIEWER_PORT`       | video  | 校验视频分析与视频脚本，生成结构化评分表                           | mock、rakazo                                     | 其他 bot 平台          |
-| 视频生成 | `video-gen/`      | `VIDEO_GEN_PORT`      | video  | 镜头生成                                                          | mock、comfyui                                    | 视频生成模型           |
+| 视频生成 | `video-gen/`      | `VIDEO_GEN_PORT`      | video  | 镜头生成                                                          | mock（仅测试）、DashScope Wan                    | 其他视频模型           |
 | 存储     | `storage/`        | `STORAGE_PORT`        | video  | 媒体与附件存储                                                    | mock（进程内存）、local（本地磁盘）、oss（阿里云私有对象） | MinIO / S3             |
 | 视频下载 | `video-download/` | `VIDEO_DOWNLOAD_PORT` | video  | 按视频页链接下载视频文件（按链接分析）                             | mock（内置 3 秒两镜头样例视频）、ytdlp           | 平台开放 API、下载服务 |
 
 ## 已接入的真实服务
 
-### 模型解析与适配器组合（Agent）
+### 云端模型接入（当前）
 
-- `AGENT_PROVIDER=mock|mastra` 只决定**适配器种类**（部署形态，改配置后仍需重启）；「每项能力用哪个 CLI」「是否改走自定义大模型」属于运行时配置，来自模型设置：数据库中的设置为准，未保存过则回退 `MASTRA_ENGINE` / `MASTRA_*_ENGINE`，最后回退内置默认（`agy`）。
-- `AgentModule` 在工厂里装配 `CompositeAgentAdapter`：`video-script`、`video-analysis` 在自定义大模型启用（地址与模型名齐备）时交给 `OpenAiCompatibleAgentAdapter`，其余情况（含 `product-views`）交给 mock / Mastra 适配器。业务模块只注入 `AGENT_PORT`，不引用任何适配器类。
-- 适配器不保存启动时的引擎或自定义模型快照：`AgentModelRuntime`（`agent.port.ts`）在每次调用时读取最近的运行时配置；`engine` / `engineOf()` 因此会随设置变化，自定义模型生效时 `engineOf('video-script')` 为 `{ id: 'custom', label: <模型名> }`。
-- 配置缓存 1 秒：API 与 worker 分进程，保存后本进程立即失效，另一个进程最坏晚 1 秒看到新值。
-- 连通性测试 `POST /api/v1/model-settings/test` 只探测请求体中的值，不读写已保存配置：自定义模型 → `GET {baseUrl}/models`（带 Bearer），Mastra → `GET {baseUrl}/health`，ComfyUI → `GET {baseUrl}/queue`，超时 8 秒，失败返回可读原因。
+- 文本、图像与视频模型只使用云端服务；每个模型条目自带 API 格式、请求地址与密钥，全部来自「模型设置」，不写在环境变量里；适配器每次调用通过 `MODEL_RUNTIME` 读取当前条目。
+- `AgentModule` 导出 `OpenAiCompatibleAgentAdapter`，负责脚本与视频分析的 JSON 结构化输出；`ImageGenModule` 导出云端图像适配器，负责角色三视图生成与编辑；`VideoGenModule` 导出 `DashScopeVideoAdapter`，负责镜头视频的创建任务、轮询与下载。
+- 地址由 `model-endpoint.ts` 统一解析：`full` 模式按条目里的完整 URL 原样请求，`base` 模式按 API 格式拼接标准路径（文本 `/chat/completions`、图像 `/images/generations` 与 `/images/edits`、DashScope 原生 `services/aigc/...`）；厂商根地址由已知路径反推，供 `/models` 探测与任务查询复用。图像编辑地址优先替换生成地址的最后两段路径（保留路径前缀），推不出时才退回厂商根地址。
+- 厂商响应先兼容已知形态再断言：DashScope 图像既接受「同步返回图片」，也接受「只返回任务标识」的异步形态（按任务轮询取图），两者都不匹配时才报可读的解析错误。
+- 角色设定图任务在提交时把图像模型标识写进队列数据，适配器按标识解析配置；模型已被删除时本轮直接失败并给出可读原因，不会静默改用另一个模型。
+- 适配器按 API 格式选择协议：文本只接受 `openai-chat-completions`，图像接受 `openai-images` 与 `dashscope-image`，视频只接受 `dashscope-video`；格式与模型类型不匹配时报不可重试错误。
+- 未配置模型、条目缺少密钥或模型能力不满足时，业务层抛出 `MODEL_NOT_CONFIGURED` / `VALIDATION_FAILED`，不会回退到 mock。
+- 连通性测试 `POST /api/v1/model-settings/test` 只探测请求体中的值：OpenAI 系与 DashScope 图像 → `GET {根地址}/models`（DashScope 走兼容模式），DashScope 视频 → 查任务接口；超时 8 秒，失败返回可读原因。
+- 可用模型列表 `POST /api/v1/model-settings/available-models` 同样读请求体，成功返回 `{ models, message }`，失败返回空列表与原因，不写库。
+- mock 适配器保留在 `adapters/mock.adapter.ts`，只用于单元测试与显式注入，不进入生产模块。
 
-### Mastra（Agent）
+### 历史适配器（已移除）
+
+以下 Mastra 与 ComfyUI 说明仅用于理解旧版本数据，当前代码不再包含这些适配器。
 
 - 配置：`AGENT_PROVIDER=mastra`、`MASTRA_API_URL`（必填，`mastra dev` 默认 `http://localhost:4111`）、`MASTRA_API_KEY`（Mastra 开启鉴权时填写，作为 Bearer token 发送）、`MASTRA_AGY_WORKFLOW_ID`（默认 `agy-task`）、`MASTRA_CODEX_WORKFLOW_ID`（默认 `codex-task`）、`MASTRA_REQUEST_TIMEOUT_MS`、`MASTRA_POLL_INTERVAL_MS`；`MASTRA_ENGINE` 与各能力的 `MASTRA_*_ENGINE` 只是回退值（模型设置页保存过的配置优先）。
 - 引擎（CLI）按能力选择：`MASTRA_ENGINE=agy|codex` 为回退的默认值（未配置时为 `agy`），下列变量可单独覆盖，留空沿用默认值。`engineOf(能力)` 返回 `{ id: 'agy'|'codex', label: 'Mastra（<workflow> → <cli>）' }`；`engine` 为 `{ id: 'mastra' }`，label 展示当前全局默认引擎。
@@ -62,7 +70,7 @@
 ### yt-dlp（视频下载）
 
 - 配置：`VIDEO_DOWNLOAD_PROVIDER=ytdlp`、`YTDLP_PATH`（默认 `yt-dlp`，Windows 可用 `winget install yt-dlp.yt-dlp` 安装）、`YTDLP_COOKIES_FILE`（可选，Netscape 格式；抖音等平台需要登录态时填写）。音视频合并使用 `FFMPEG_PATH`（配置为路径时以 `--ffmpeg-location` 传入，为命令名时由 yt-dlp 在 PATH 中查找）。下载超时由业务模块传入（`VIDEO_DOWNLOAD_TIMEOUT_MS`）。
-- 接口的 `simulated`：mock 为 `true`（任何链接都返回同一段样例视频），yt-dlp 为 `false`；业务模块据此标记分析记录，切换到真实下载后重新下载。mock 下载与真实 Agent（`AGENT_PROVIDER` 不是 mock）一起使用时启动告警。
+- 接口的 `simulated`：mock 为 `true`（任何链接都返回同一段样例视频），yt-dlp 为 `false`；业务模块据此标记分析记录，切换到真实下载后重新下载。mock 下载会启动告警。
 - 每次下载在 `<系统临时目录>/knowframe-download-<jobKey>-<随机串>/` 中执行，参数以数组传入、不经过 shell：`--no-playlist`、画面不超过 1080p、合并为 MP4、`--max-filesize` 为调用方给出的上限，输出为 `video.<ext>`；读回文件后删除目录。连接被重置等瞬时网络错误在总超时内自动重跑，默认最多 2 次。超时时结束整个进程树（Windows 用 `taskkill /T`）。
 - 错误：不支持的链接、视频不存在或私密、需要登录或 cookies、超过大小上限（yt-dlp 跳过下载但正常退出，按输出判断）、找不到 yt-dlp 视为不可重试；其他失败（网络等）与超时视为可重试。错误消息附 yt-dlp 输出中的 ERROR 行。
 - mock：任何链接都返回内置的 3 秒竖屏 MP4（1.5 秒处切换镜头），域名以 `.invalid` 结尾时报“视频不存在”。

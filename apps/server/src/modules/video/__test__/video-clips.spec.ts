@@ -30,19 +30,45 @@ const refOf = (name: string): ClipImageRef => ({
   extension: 'png',
 })
 
-/** 未保存过设置时按内置默认值解析，测试不依赖数据库 */
+const videoModel = (id: string, label: string) => ({
+  id,
+  label,
+  kind: 'video' as const,
+  model: 'mock',
+  apiFormat: 'dashscope-video' as const,
+  endpoint: 'https://dashscope.aliyuncs.com',
+  endpointMode: 'base' as const,
+  resolutions: ['480P', '720P', '1080P'] as const,
+  maxDurationSec: 45,
+  maxReferenceImages: 50,
+  supportsFirstFrame: true,
+  supportsAudio: true,
+})
+
+/** 测试用云端视频模型：两个模型用于验证快照随模型变化 */
+const runtimeConfigWith = (models: unknown[]): ModelRuntimeConfig =>
+  new ModelRuntimeConfig({
+    load: async () => ({
+      settings: {
+        ...defaultModelSettings(),
+        models,
+        defaults: { ...defaultModelSettings().defaults, 'clip-generation': 'mock' },
+      } as never,
+      modelKeys: Object.fromEntries(models.map(model => [(model as { id: string }).id, 'sk-test'])),
+      version: 1,
+      updatedAt: new Date('2026-01-01T00:00:00.000Z'),
+    }),
+  } as never)
+
 const runtimeConfig = (): ModelRuntimeConfig =>
-  new ModelRuntimeConfig(
-    {
-      load: async () => ({
-        settings: defaultModelSettings(),
-        apiKey: null,
-        version: 0,
-        updatedAt: new Date('2026-01-01T00:00:00.000Z'),
-      }),
-    } as never,
-    fakeConfig({ COMFYUI_VIDEO_RESOLUTION: '720P' }),
-  )
+  runtimeConfigWith([videoModel('mock', 'Mock Wan'), videoModel('mock-prime', 'Mock Wan Prime')])
+
+/** 镜头生成测试用的环境变量：提交请求超时 1 秒，轮询与最长等待都尽量短 */
+const clipEnv = {
+  VIDEO_GEN_REQUEST_TIMEOUT_MS: 1000,
+  VIDEO_GEN_GENERATION_TIMEOUT_MS: 1000,
+  VIDEO_GEN_POLL_INTERVAL_MS: 1,
+}
 
 describe('镜头生成与恢复', () => {
   let clips: InMemoryRepository<VideoClipEntity>
@@ -60,14 +86,20 @@ describe('镜头生成与恢复', () => {
     generations = new InMemoryRepository<VideoGenerationEntity>()
     adapter = new MockVideoGenAdapter()
     storage = new MockStorageAdapter()
-    service = new VideoClipService(clips as never, adapter, storage, runtimeConfig())
+    service = new VideoClipService(
+      clips as never,
+      adapter,
+      storage,
+      runtimeConfig(),
+      fakeConfig(clipEnv),
+    )
     jobs = new VideoClipJobService(
       clips as never,
       generations as never,
       adapter,
       storage,
       service,
-      fakeConfig({ COMFYUI_GENERATION_TIMEOUT_MS: 1000, COMFYUI_POLL_INTERVAL_MS: 1 }),
+      fakeConfig({ VIDEO_GEN_GENERATION_TIMEOUT_MS: 1000, VIDEO_GEN_POLL_INTERVAL_MS: 1 }),
       new ClipImageFitter(storage, { pad: jest.fn() } as never),
     )
     generation = generations.seed({
@@ -128,28 +160,6 @@ describe('镜头生成与恢复', () => {
     expect(submit).toHaveBeenCalledTimes(1)
   })
 
-  it('工作流升级仅改变结果保存位置时复用 v1 素材，不重复付费', async () => {
-    const oldRequest = {
-      ...adapter.prepare({ description: '阀门', durationSec: 3, aspectRatio: '9:16' }),
-      provider: 'comfyui' as const,
-      endpoint: 'http://comfy.test',
-      workflowVersion: 'happywan-t2v-v1',
-    }
-    const legacy = clips.seed({
-      generationId: generation.id,
-      shotIndex: 0,
-      request: oldRequest,
-      inputHash: sha256(Buffer.from(JSON.stringify(oldRequest))),
-      status: VideoClipStatus.SUCCEEDED,
-      storageKey: 'saved.mp4',
-    })
-    jest
-      .spyOn(adapter, 'prepare')
-      .mockReturnValue({ ...oldRequest, workflowVersion: 'happywan-t2v-v2' })
-    expect((await service.prepare(generation, assets))[0]?.id).toBe(legacy.id)
-    expect(clips.rows.size).toBe(1)
-  })
-
   it('提交响应丢失后记录未知，恢复只核对原任务', async () => {
     const submit = jest.spyOn(adapter, 'submit').mockRejectedValueOnce(new Error('timeout'))
     await expect(jobs.generate(generation, assets)).rejects.toThrow('待核对')
@@ -158,6 +168,24 @@ describe('镜头生成与恢复', () => {
     await jobs.generate(generation, assets)
     expect(find).toHaveBeenCalledTimes(1)
     expect(submit).toHaveBeenCalledTimes(1)
+  })
+
+  it('不可重试的视频提交错误直接标记失败，可重试错误保持待核对', async () => {
+    jest
+      .spyOn(adapter, 'submit')
+      .mockRejectedValueOnce(new IntegrationError('video-gen', '模型参数不支持', false))
+    await expect(jobs.generate(generation, assets)).rejects.toThrow('模型参数不支持')
+    expect([...clips.rows.values()][0]).toMatchObject({
+      status: VideoClipStatus.FAILED,
+      error: '模型参数不支持',
+    })
+
+    clips.rows.clear()
+    jest
+      .spyOn(adapter, 'submit')
+      .mockRejectedValueOnce(new IntegrationError('video-gen', '网络断开', true))
+    await expect(jobs.generate(generation, assets)).rejects.toThrow('待核对')
+    expect([...clips.rows.values()][0]?.status).toBe(VideoClipStatus.UNKNOWN)
   })
 
   it('提交前状态已保存而进程退出，不再次提交', async () => {
@@ -175,6 +203,51 @@ describe('镜头生成与恢复', () => {
     const submit = jest.spyOn(adapter, 'submit')
     await expect(jobs.generate(generation, assets)).rejects.toThrow('未能确认')
     expect(submit).not.toHaveBeenCalled()
+  })
+
+  it('轮询遇到未知状态且不带原因时保留已有说明，不覆盖待核对原因', async () => {
+    const [clip] = await service.prepare(generation, assets)
+    const pending = '等待超时；原任务可能仍在执行，重新合成会继续查询。'
+    Object.assign(clips.rows.get(clip!.id)!, {
+      status: VideoClipStatus.RUNNING,
+      externalId: 'external-1',
+      error: pending,
+    })
+    jest.spyOn(adapter, 'getStatus').mockResolvedValue({ status: VideoClipStatus.UNKNOWN })
+    await expect(jobs.generate(generation, assets)).rejects.toThrow()
+    expect(clips.rows.get(clip!.id)).toMatchObject({
+      status: VideoClipStatus.UNKNOWN,
+      error: pending,
+    })
+  })
+
+  it('人工确认未生成后素材变为失败，可以明确重做一次', async () => {
+    const [clip] = await service.prepare(generation, assets)
+    Object.assign(clips.rows.get(clip!.id)!, {
+      status: VideoClipStatus.UNKNOWN,
+      error: '提交结果待核对；再次合成会查询原任务，不会自动重复提交。',
+    })
+    const views = await service.abandon(generation.id, clip!.id)
+    expect(views.find(view => view.id === clip!.id)).toMatchObject({
+      status: VideoClipStatus.FAILED,
+      error: '人工确认厂商侧未生成，可重新生成',
+    })
+
+    generation.regenerateClipIds = [clip!.id]
+    const submit = jest.spyOn(adapter, 'submit')
+    await service.validateRender(generation, generation.regenerateClipIds)
+    await jobs.generate(generation, assets)
+    expect(submit).toHaveBeenCalledTimes(1)
+    expect(clips.rows.size).toBe(2)
+  })
+
+  it('提交结果未知以外的素材不允许确认未生成', async () => {
+    const [clip] = await service.prepare(generation, assets)
+    clips.rows.get(clip!.id)!.status = VideoClipStatus.RUNNING
+    await expect(service.abandon(generation.id, clip!.id)).rejects.toThrow(
+      '只有提交结果未知的素材可以确认未生成',
+    )
+    await expect(service.abandon(generation.id, 'missing')).rejects.toThrow('不存在')
   })
 
   it('下载失败重试耗尽后仍保存外部引用，下一次只下载', async () => {
@@ -209,43 +282,79 @@ describe('镜头生成与恢复', () => {
     expect(clips.rows.size).toBe(2)
   })
 
+  it('worker 准备阶段按当前模型重新校验画质，模型被删除时给出可读错误', async () => {
+    const lowModel = { ...videoModel('mock-low', 'Mock Wan Low'), resolutions: ['720P'] as const }
+    const lowService = new VideoClipService(
+      clips as never,
+      adapter,
+      storage,
+      runtimeConfigWith([lowModel]),
+      fakeConfig(clipEnv),
+    )
+    Object.assign(generation, { clipModel: 'mock-low', clipResolution: '1080P' })
+    await expect(lowService.prepare(generation, assets)).rejects.toThrow('1080P')
+
+    generation.clipResolution = '720P'
+    const [clip] = await lowService.prepare(generation, assets)
+    expect(clip?.request.model).toBe('mock-low')
+    expect(clip?.request.resolution).toBe('720P')
+
+    const missingService = new VideoClipService(
+      clips as never,
+      adapter,
+      storage,
+      runtimeConfigWith([]),
+      fakeConfig(clipEnv),
+    )
+    await expect(missingService.prepare(generation, assets)).rejects.toThrow('不在模型目录中')
+  })
+
   it('任务选择的画质与模型进入快照，相同规格复用，改变规格才创建新素材', async () => {
-    Object.assign(generation, { clipResolution: '1080P', clipModel: 'happywan-prime' })
+    Object.assign(generation, { clipResolution: '1080P', clipModel: 'mock-prime' })
     const [first] = await service.prepare(generation, assets)
-    expect(first?.request).toMatchObject({ resolution: '1080P', model: 'happywan-prime' })
+    expect(first?.request).toMatchObject({ resolution: '1080P', model: 'mock-prime' })
     expect((await service.prepare(generation, assets))[0]?.id).toBe(first?.id)
-    generation.clipModel = 'happywan'
+    generation.clipModel = 'mock'
     const [second] = await service.prepare(generation, assets)
     expect(second?.id).not.toBe(first?.id)
     expect(clips.rows.size).toBe(2)
   })
 
-  it('素材列表展示 ComfyUI 快照规格，旧快照按 720P 与 happywan 展示', async () => {
+  it('素材列表展示云端快照规格，旧快照按 720P 与未记录模型展示', async () => {
     const request = {
       description: '水杯',
       durationSec: 2,
       aspectRatio: '9:16' as const,
-      provider: 'comfyui' as const,
-      endpoint: 'http://comfy.test',
+      provider: 'comfyui',
+      endpoint: 'http://legacy.test',
       workflowVersion: 'happywan-t2v-v1',
     }
-    clips.seed({ generationId: generation.id, shotIndex: 0, request, storageKey: null })
+    clips.seed({
+      generationId: generation.id,
+      shotIndex: 0,
+      request: request as never,
+      storageKey: null,
+    })
     clips.seed({
       generationId: generation.id,
       shotIndex: 1,
-      request: { ...request, resolution: '480P', model: 'happywan-prime' },
+      request: { ...request, resolution: '480P', model: 'mock-prime' } as never,
       storageKey: null,
     })
     clips.seed({
       generationId: generation.id,
       shotIndex: 2,
-      request: { ...request, provider: 'mock' },
+      request: { ...request, provider: 'mock' } as never,
       storageKey: null,
     })
     const views = await service.list(generation.id)
     const byShot = new Map(views.map(view => [view.shotIndex, view]))
-    expect(byShot.get(0)).toMatchObject({ resolution: '720P', model: 'happywan' })
-    expect(byShot.get(1)).toMatchObject({ resolution: '480P', model: 'happywan-prime' })
+    expect(byShot.get(0)).toMatchObject({
+      resolution: '720P',
+      model: null,
+      apiVersion: 'happywan-t2v-v1',
+    })
+    expect(byShot.get(1)).toMatchObject({ resolution: '480P', model: 'mock-prime' })
     expect(byShot.get(2)).toMatchObject({ resolution: null, model: null })
   })
 
@@ -281,6 +390,17 @@ describe('镜头生成与恢复', () => {
     expect(plain?.inputHash).toBe(legacy?.inputHash)
     generation.captionsEnabled = true
     expect((await service.prepare(generation, assets))[0]?.id).toBe(legacy?.id)
+  })
+
+  it('旧快照已下载素材仍可复用，缺素材时提示重新生成', async () => {
+    await jobs.generate(generation, assets)
+    const row = [...clips.rows.values()][0]!
+    const legacy = { ...(row.request as Record<string, unknown>), provider: 'comfyui' }
+    clips.rows.set(row.id, { ...row, request: legacy as never })
+    await expect(jobs.generate(generation, assets)).resolves.toHaveLength(1)
+
+    clips.rows.set(row.id, { ...row, request: legacy as never, storageKey: null })
+    await expect(jobs.generate(generation, assets)).rejects.toThrow('旧版本')
   })
 
   it('任务已被新渲染取代时不提交新镜头', async () => {
@@ -357,11 +477,11 @@ describe('镜头生成与恢复', () => {
   it('生成服务返回素材错误（如上传图片失败）时镜头退回 pending 并记录原因', async () => {
     jest
       .spyOn(adapter, 'submit')
-      .mockRejectedValueOnce(new VideoGenAssetError('参考图上传 ComfyUI 失败', true))
-    await expect(jobs.generate(generation, assets)).rejects.toThrow('参考图上传 ComfyUI 失败')
+      .mockRejectedValueOnce(new VideoGenAssetError('参考图读取失败', true))
+    await expect(jobs.generate(generation, assets)).rejects.toThrow('参考图读取失败')
     expect([...clips.rows.values()][0]).toMatchObject({
       status: VideoClipStatus.PENDING,
-      error: '参考图上传 ComfyUI 失败',
+      error: '参考图读取失败',
     })
   })
 

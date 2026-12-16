@@ -1,6 +1,6 @@
 /**
  * @file 角色设定图映射
- * @description 把设定图实体与生成任务上的选用、确认信息显式映射为共享包中的对外结构并拼出图片地址，按角色分组返回当前选用与历史；排队或执行中的设定图若所属任务已不在队列中，显示为已中断的失败。
+ * @description 把设定图实体与生成任务上的选用、确认信息显式映射为共享包中的对外结构并拼出图片地址，按当前脚本的角色分组返回当前选用与历史；不在当前脚本中的旧角色记录不返回，排队或执行中的设定图若所属任务已不在队列中，显示为已中断的失败。
  */
 import {
   PRODUCT_VIEW_HISTORY_LIMIT,
@@ -48,7 +48,7 @@ const byNewest = (a: ProductViewItem, b: ProductViewItem): number =>
   b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id)
 
 /**
- * characters：按任务角色顺序分组（不在角色列表中的历史遗留键排在最后，只保留有记录的角色）；
+ * characters：只按当前脚本中的角色分组展示，重写脚本后旧角色的记录不再返回；
  * running：当前版本的生成任务仍在队列中；confirmed：全部角色都已确认（无角色任务视为已确认）。
  */
 export function toProductViewSet(
@@ -59,24 +59,16 @@ export function toProductViewSet(
   const views = items.map(item =>
     toProductViewItem(item, running && item.round === generation.productViewRound),
   )
-  const legacyNames = [
-    ...new Set(
-      views
-        .map(item => item.characterName)
-        .filter(name => !generation.characters.some(character => character.name === name)),
-    ),
-  ]
-  const names = [...generation.characters.map(character => character.name), ...legacyNames]
-  const characters = names.map(characterName => {
-    const history = views.filter(item => item.characterName === characterName).sort(byNewest)
-    const currentId = generation.productViewIds?.[characterName]
+  const characters = generation.characters.map(character => {
+    const history = views.filter(item => item.characterName === character.name).sort(byNewest)
+    const currentId = generation.productViewIds?.[character.name]
     const current = (currentId && history.find(item => item.id === currentId)) || null
     return {
-      characterName,
+      characterName: character.name,
       current,
       history: history.slice(0, PRODUCT_VIEW_HISTORY_LIMIT),
       confirmed: Boolean(
-        currentId && current && generation.productViewsConfirmedIds?.[characterName] === currentId,
+        currentId && current && generation.productViewsConfirmedIds?.[character.name] === currentId,
       ),
     }
   })

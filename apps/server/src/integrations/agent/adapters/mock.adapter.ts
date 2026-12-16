@@ -1,19 +1,16 @@
 /**
  * @file Agent mock 适配器
- * @description 不调用外部服务：按提示词哈希生成确定性的短剧脚本定向修改和完整草稿（含剧情角色、镜头的场景/出场角色/台词、发布文案与 Hashtag）、视频分析（产品、剧本、运镜、分镜，按 JSON Schema 中的 enum 输出所选补充维度，11 个内容标签）与角色设定图占位 PNG。用于本地开发与测试。
+ * @description 不调用外部服务：按提示词哈希生成确定性的短剧脚本定向修改和完整草稿（含剧情角色、镜头的场景/出场角色/台词、发布文案与 Hashtag）与视频分析（产品、剧本、运镜、分镜，按 JSON Schema 中的 enum 输出所选补充维度，11 个内容标签）。只用于单元测试，不进入生产运行。
  */
 import { createHash } from 'crypto'
 import { AspectProminence } from '@knowframe/shared'
-import { encodeSolidPng } from '@utils/image.util'
-import type { EngineInfo, ImageAsset } from '../../integration.types'
+import type { EngineInfo } from '../../integration.types'
 import type {
   AgentCapability,
   AgentPort,
   AnalyzeVideoInput,
   DraftVideoScriptInput,
   DraftVideoScriptResult,
-  GenerateProductViewsInput,
-  GenerateProductViewsResult,
   StructuredOutputResult,
 } from '../agent.port'
 
@@ -210,17 +207,4 @@ export class MockAgentAdapter implements AgentPort {
     }
   }
 
-  /** 一张横向的纯色占位 PNG（模拟三视图设定图），颜色由角色说明与修改意见的哈希决定 */
-  async generateProductViews(
-    input: GenerateProductViewsInput,
-  ): Promise<GenerateProductViewsResult> {
-    const digest = digestOf(`${input.productDescription}|${input.note ?? ''}`)
-    const rgb = [0, 2, 4].map(offset => parseInt(digest.slice(offset, offset + 2), 16)) as [
-      number,
-      number,
-      number,
-    ]
-    const image: ImageAsset = { bytes: encodeSolidPng(192, 64, rgb), extension: 'png' }
-    return { image, engine: this.engine.id, durationMs: 0 }
-  }
 }

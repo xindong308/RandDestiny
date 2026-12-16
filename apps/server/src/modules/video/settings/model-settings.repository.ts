@@ -1,6 +1,6 @@
 /**
  * @file 模型设置仓储
- * @description 读取固定主键的模型设置行并对内保存：空表时按内置默认值幂等播种（并发首次读取由唯一键冲突兜住），payload 损坏时回退默认值并告警而不抛错，保存时用 version 做乐观锁、不匹配即冲突。不解析环境变量，也不决定对外展示形式。
+ * @description 读取固定主键的模型设置行并对内保存：把每个模型条目自己的密钥拆到服务端字段，空表时播种空配置（并发首次读取由唯一键冲突兜住），payload 损坏或仍是旧结构时回退空配置并告警；保存时用 version 做乐观锁、不匹配即冲突。不解析环境变量，也不决定对外展示形式。
  */
 import { HttpStatus, Injectable, Logger } from '@nestjs/common'
 import { InjectRepository } from '@nestjs/typeorm'
@@ -10,27 +10,36 @@ import {
   DEFAULT_MODEL_SETTINGS,
   ErrorCode,
   MODEL_SETTINGS_ID,
-  ModelSettingCapability,
   ModelSettingsSchema,
+  type ModelCatalogEntry,
   type ModelSettings,
   type UpdateModelSettingsRequest,
 } from '@knowframe/shared'
 import { BusinessException } from '@exceptions/business.exception'
 import { isUniqueViolation } from '@utils/db-error.util'
-import { type AppSettingsPayload, AppSettingsEntity } from '../entities/app-settings.entity'
+import {
+  type AppSettingsModel,
+  type AppSettingsPayload,
+  AppSettingsEntity,
+} from '../entities/app-settings.entity'
 
-/** 读取到的一行设置：对外结构、密钥（仅后端使用）与版本信息 */
+/** 读取到的一行设置：对外结构、逐模型密钥与版本信息 */
 export interface ModelSettingsRecord {
   settings: ModelSettings
-  apiKey: string | null
+  /** 模型标识 → 明文密钥；未配置为 null */
+  modelKeys: Record<string, string | null>
   /** 0 表示仍是首次播种的初始配置，用户保存后不再为 0 */
   version: number
   updatedAt: Date
 }
 
-/** 内置默认值：每次返回新对象，避免调用方改动共享常量 */
+/** 空配置：每次返回新对象，避免调用方改动共享常量 */
 export function defaultModelSettings(): ModelSettings {
   return ModelSettingsSchema.parse(DEFAULT_MODEL_SETTINGS)
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
 @Injectable()
@@ -42,7 +51,7 @@ export class ModelSettingsRepository {
     private readonly rows: Repository<AppSettingsEntity>,
   ) {}
 
-  /** 读取设置；表为空时先播种，payload 不合法时回退默认值 */
+  /** 读取设置；表为空时先播种，payload 不合法时回退空配置 */
   async load(): Promise<ModelSettingsRecord> {
     const row =
       (await this.rows.findOne({ where: { id: MODEL_SETTINGS_ID } })) ?? (await this.seed())
@@ -52,14 +61,11 @@ export class ModelSettingsRepository {
   /** 带版本条件的保存：版本不一致（其他页面已保存）返回 409，不覆盖对方结果 */
   async save(
     input: UpdateModelSettingsRequest,
-    apiKey: string | null,
+    modelKeys: Record<string, string | null>,
   ): Promise<ModelSettingsRecord> {
     const payload: AppSettingsPayload = {
-      defaultEngine: input.defaultEngine,
-      engines: input.engines,
-      customModels: input.customModels,
-      clipModels: input.clipModels,
-      apiKey,
+      models: input.models.map(model => toStoredModel(model, modelKeys[model.id] ?? null)),
+      defaults: input.defaults,
     }
     const result = await this.rows.update(
       { id: MODEL_SETTINGS_ID, version: input.version },
@@ -79,73 +85,85 @@ export class ModelSettingsRepository {
 
   /** 首次读取时写入初始行；并发写入时以先写入的行为准，重复插入视为成功 */
   private async seed(): Promise<AppSettingsEntity | null> {
-    const payload: AppSettingsPayload = { ...defaultModelSettings(), apiKey: null }
+    const settings = defaultModelSettings()
+    const payload: AppSettingsPayload = {
+      models: [],
+      defaults: settings.defaults,
+    }
     try {
-      await this.rows.insert({
-        id: MODEL_SETTINGS_ID,
-        payload,
-        version: 0,
-      })
+      await this.rows.insert({ id: MODEL_SETTINGS_ID, payload, version: 0 })
     } catch (error) {
       if (!isUniqueViolation(error)) throw error
     }
     return this.rows.findOne({ where: { id: MODEL_SETTINGS_ID } })
   }
 
-  /** payload 可能是旧结构或被手工改坏：整行回退默认值，保留版本与保存时间 */
+  /** payload 可能是旧结构或被手工改坏：整行回退空配置，保留版本与保存时间 */
   private toRecord(row: AppSettingsEntity): ModelSettingsRecord {
-    const parsed = ModelSettingsSchema.safeParse(migrateCustomModels(row.payload))
-    if (!parsed.success) {
+    const normalized = normalizePayload(row.payload)
+    const parsed = normalized ? ModelSettingsSchema.safeParse(normalized) : null
+    if (!parsed?.success) {
       this.logger.warn({
-        msg: '模型设置内容损坏，已回退到默认值',
+        msg: '模型设置内容损坏或仍是旧结构，已回退到空配置',
         id: row.id,
-        error: z.prettifyError(parsed.error),
+        error: parsed ? z.prettifyError(parsed.error) : 'payload 不是对象',
       })
       return {
         settings: defaultModelSettings(),
-        apiKey: null,
+        modelKeys: {},
         version: row.version,
         updatedAt: row.updatedAt,
       }
     }
-    const apiKey = readApiKey(row.payload)
-    return { settings: parsed.data, apiKey, version: row.version, updatedAt: row.updatedAt }
+    return {
+      settings: parsed.data,
+      modelKeys: readModelKeys(row.payload),
+      version: row.version,
+      updatedAt: row.updatedAt,
+    }
   }
 
-  /** 表不可写（例如数据库异常）时的兜底：仍以默认值对外提供服务 */
+  /** 表不可写（例如数据库异常）时的兜底：仍以空配置对外提供服务 */
   private fallbackRecord(): ModelSettingsRecord {
-    this.logger.warn({ msg: '模型设置行不可用，已回退到默认值', id: MODEL_SETTINGS_ID })
+    this.logger.warn({ msg: '模型设置行不可用，已回退到空配置', id: MODEL_SETTINGS_ID })
     return {
       settings: defaultModelSettings(),
-      apiKey: null,
+      modelKeys: {},
       version: 0,
       updatedAt: new Date(),
     }
   }
 }
 
-function readApiKey(payload: unknown): string | null {
-  if (typeof payload !== 'object' || payload === null) return null
-  const value = (payload as { apiKey?: unknown }).apiKey
-  return typeof value === 'string' && value.trim() ? value : null
+/** 保存时只保留可持久化字段，密钥单独从合并结果写入 */
+function toStoredModel(
+  model: UpdateModelSettingsRequest['models'][number],
+  apiKey: string | null,
+): AppSettingsModel {
+  const { apiKey: _submittedKey, clearApiKey: _clearFlag, ...catalog } = model
+  return { ...(catalog as ModelCatalogEntry), apiKey }
 }
 
-/** 旧版把自定义模型存成单个 customModel；迁移为脚本/分析各一份，密钥仍沿用行内的 apiKey */
-function migrateCustomModels(payload: unknown): unknown {
-  if (typeof payload !== 'object' || payload === null) return payload
-  const source = payload as Record<string, unknown>
-  if ('customModels' in source || !('customModel' in source)) return payload
-  const customModel = source.customModel as
-    { enabled?: unknown; baseUrl?: unknown; model?: unknown } | undefined
-  const baseUrl = typeof customModel?.baseUrl === 'string' ? customModel.baseUrl : null
-  const model = typeof customModel?.model === 'string' ? customModel.model : null
-  const entry = customModel?.enabled && baseUrl && model ? { baseUrl, model } : null
-  const { customModel: _removed, ...rest } = source
-  return {
-    ...rest,
-    customModels: {
-      [ModelSettingCapability.VIDEO_SCRIPT]: entry,
-      [ModelSettingCapability.VIDEO_ANALYSIS]: entry,
-    },
+/** 去掉服务端密钥后再交给共享 schema 校验 */
+function normalizePayload(payload: unknown): unknown {
+  if (!isRecord(payload)) return null
+  const rawModels = Array.isArray(payload.models) ? payload.models : []
+  const models = rawModels.flatMap(model => {
+    if (!isRecord(model)) return []
+    const { apiKey: _apiKey, ...rest } = model
+    return [rest]
+  })
+  return { models, defaults: payload.defaults }
+}
+
+/** 读取每个条目保存的明文密钥；只保留字符串且有内容的值 */
+function readModelKeys(payload: unknown): Record<string, string | null> {
+  if (!isRecord(payload) || !Array.isArray(payload.models)) return {}
+  const keys: Record<string, string | null> = {}
+  for (const model of payload.models) {
+    if (!isRecord(model) || typeof model.id !== 'string') continue
+    keys[model.id] =
+      typeof model.apiKey === 'string' && model.apiKey.trim() ? model.apiKey : null
   }
+  return keys
 }

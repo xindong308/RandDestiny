@@ -1,6 +1,6 @@
 /**
  * @file 镜头合成器测试
- * @description 验证 FfmpegClipComposer 只对快照声明有声的素材用 ffprobe 确认音轨（声明有声但没有音轨时降级为静音补齐，关闭声音时不探测），在独立临时目录写入素材与字幕后调用 ffmpeg、读回结果并清理目录，关闭字幕烧录时不查找字体也不写字幕文件；MockClipComposer 输出确定性占位字节；ClipComposeModule 按 VIDEO_GEN_PROVIDER 选择合成器。使用假进程，不启动真实 ffmpeg。
+ * @description 验证 FfmpegClipComposer 只对快照声明有声的素材用 ffprobe 确认音轨（声明有声但没有音轨时降级为静音补齐，关闭声音时不探测），在独立临时目录写入素材与字幕后调用 ffmpeg、读回结果并清理目录，关闭字幕烧录时不查找字体也不写字幕文件；MockClipComposer 输出确定性占位字节；生产统一使用 ffmpeg 合成器。使用假进程，不启动真实 ffmpeg。
  */
 import { existsSync } from 'fs'
 import { mkdtemp, readdir, rm, writeFile } from 'fs/promises'
@@ -147,14 +147,10 @@ describe('createClipComposer', () => {
   const configOf = (values: Partial<Env>): ConfigService<Env, true> =>
     ({ get: (key: keyof Env) => values[key] }) as unknown as ConfigService<Env, true>
 
-  it('VIDEO_GEN_PROVIDER=mock 时使用模拟合成器，其余使用 ffmpeg 合成器', () => {
-    expect(createClipComposer(configOf({ VIDEO_GEN_PROVIDER: 'mock' }))).toBeInstanceOf(
-      MockClipComposer,
-    )
+  it('生产统一使用 ffmpeg 合成器', () => {
     expect(
       createClipComposer(
         configOf({
-          VIDEO_GEN_PROVIDER: 'comfyui',
           FFMPEG_PATH: 'ffmpeg',
           FFPROBE_PATH: 'ffprobe',
         }),

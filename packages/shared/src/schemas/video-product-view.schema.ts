@@ -52,9 +52,15 @@ export const ProductViewSetSchema = z.object({
 })
 export type ProductViewSet = z.infer<typeof ProductViewSetSchema>
 
-/** 生成或重新生成设定图（为任务的全部角色各生成一张） */
+/** 生成或重新生成设定图；省略角色时只为还没有设定图的角色生成 */
 export const GenerateProductViewsRequestSchema = z.object({
   note: z.string().trim().max(PRODUCT_VIEW_MAX_NOTE).optional(),
+  /** 指定要（重新）生成的角色名；已有图的角色只有被指定时才会重新生成 */
+  characterNames: z
+    .array(z.string().trim().min(1).max(VIDEO_MAX_CHARACTER_NAME))
+    .min(1)
+    .max(6)
+    .optional(),
 })
 export type GenerateProductViewsRequest = z.infer<typeof GenerateProductViewsRequestSchema>
 

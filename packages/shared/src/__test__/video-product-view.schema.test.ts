@@ -37,6 +37,10 @@ describe('角色设定图协议', () => {
       GenerateProductViewsRequestSchema.safeParse({ note: 'x'.repeat(PRODUCT_VIEW_MAX_NOTE + 1) })
         .success,
     ).toBe(false)
+    expect(GenerateProductViewsRequestSchema.parse({ characterNames: [' 林晚 '] })).toEqual({
+      characterNames: ['林晚'],
+    })
+    expect(GenerateProductViewsRequestSchema.safeParse({ characterNames: [] }).success).toBe(false)
   })
 
   it('上传请求需要角色名，去空白且不超过长度上限', () => {

@@ -1,10 +1,10 @@
 # KnowFrame 媒体存储
 
-`STORAGE_PORT` 统一管理参考图、抽帧、分析视频、生成镜头与成片。数据库只保存业务对象 key，媒体仍通过现有 `/api/v1` 接口访问。`mock` 用于离线测试，`local` 保存到本地磁盘，`oss` 使用阿里云 OSS 私有对象存储。ComfyUI 只配置临时 Bucket，长期媒体由 KnowFrame 管理。
+`STORAGE_PORT` 统一管理参考图、抽帧、分析视频、生成镜头与成片。数据库只保存业务对象 key，媒体仍通过现有 `/api/v1` 接口访问。`mock` 只用于测试，`local` 保存到本地磁盘，`oss` 使用阿里云 OSS 私有对象存储；云端模型生成的图片与视频由 KnowFrame 下载后交给存储层管理。
 
 ## 配置与切换
 
-ComfyUI 临时 OSS 与 KnowFrame 长期 OSS 使用独立 Bucket，建议进一步使用独立 RAM 用户实现权限隔离。ComfyUI 插件需要上传临时输入时，仅使用插件端的临时存储配置；KnowFrame 的 `OSS_*` 变量只用于长期保存参考图、分析素材、生成镜头和成片，不填写 ComfyUI 的临时 Bucket。当前文生视频 v2 不依赖 ComfyUI 临时 OSS。长期 Bucket 不沿用临时对象的短期自动清理规则。
+建议为 KnowFrame 长期 OSS 使用独立 RAM 用户实现权限隔离。`OSS_*` 变量只用于长期保存参考图、分析素材、生成镜头和成片；厂商侧的临时存储由厂商管理，KnowFrame 不读取也不写入。
 
 在 `apps/server/.env` 填写 `OSS_REGION`、`OSS_BUCKET`、`OSS_ENDPOINT`、`OSS_ACCESS_KEY_ID`、`OSS_ACCESS_KEY_SECRET`。Region 使用 `oss-cn-hangzhou` 这样的格式，Endpoint 使用同区域的 HTTPS 公网区域端点。凭据使用具有该 Bucket 对象读写权限的 RAM 身份；对象默认置为 private。可选 `OSS_STS_TOKEN` 为静态临时凭据，需要在到期前由运维更新。
 
@@ -27,11 +27,9 @@ pnpm --filter @knowframe/server storage:migrate-oss --apply
 
 `OSS_LOCAL_FALLBACK_ENABLED=true` 可用于过渡：新写入仅进入 OSS，只有明确的 NoSuchKey 才读取本地副本；鉴权或网络故障不会被掩盖。迁移完成后建议关闭。回退 local 前应先取回切换后新增的 OSS 对象，不能假定旧本地副本包含新媒体。
 
-## ComfyUI 边界
+## 云端模型产物边界
 
-新 `happywan-t2v-v2` 工作流只返回厂商结果链接与 task id，由 KnowFrame 下载、校验并交 `STORAGE_PORT` 保存。无需 ComfyUI 保存节点或 ComfyUI OSS 上传配置。历史 v1 工作流保持恢复能力，同内容旧镜头不会因升级而重新付费生成。
-
-当前仍为文生视频，参考图用于脚本理解，不调用插件的图生视频上传功能。将来接入图生视频时，应在提交时签发 OSS 输入链接，并使用接受 URL 的生成节点；不得把 AccessKey 传进工作流，也不能把短期签名链接加入持久化快照或素材哈希。
+云端图像与视频接口只返回结果链接或任务 id，由 KnowFrame 下载、校验并交 `STORAGE_PORT` 保存。参考图与首帧以 base64 data URL 随请求发送，不依赖厂商临时 Bucket；请求快照只记录存储 key 与内容哈希，不记录短期签名链接或 AccessKey。
 
 ## 验证
 

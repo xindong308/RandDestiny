@@ -35,6 +35,7 @@ import {
   VIDEO_MAX_USER_SCRIPT,
 } from '../constants/video-studio.constants'
 import { DEFAULT_OUTPUT_LANGUAGE } from '../constants/video-publish.constants'
+import { ModelApiFormat, ModelSettingCapability } from '../enums/model-settings.enum'
 import {
   OutputLanguage,
   RatingCriterionKey,
@@ -62,12 +63,7 @@ import {
   VIDEO_MAX_DRAMA_CONFLICT,
 } from '../constants/video-drama.constants'
 import { BotReviewSchema } from './bot-review.schema'
-import { AgentEngineId, ModelSettingCapability } from '../enums/model-settings.enum'
-import {
-  ModelSettingSourceMapSchema,
-  VideoClipModelEntrySchema,
-  VideoClipModelIdSchema,
-} from './model-settings.schema'
+import { VideoClipModelIdSchema } from './model-settings.schema'
 import { PaginationQuerySchema, hashtagList } from './common.schema'
 import { VideoDramaOptionsSchema } from './video-drama.schema'
 
@@ -479,30 +475,40 @@ export const VideoRatingSummarySchema = z.object({
 })
 export type VideoRatingSummary = z.infer<typeof VideoRatingSummarySchema>
 
-/** 模型设置在运行信息中的摘要：生效值、来源、可选引擎与镜头模型目录 */
+/** 运行信息中的模型摘要：模型标识、展示名、远端模型名与 API 格式 */
+export const StudioModelBriefSchema = z.object({
+  id: VideoClipModelIdSchema,
+  label: z.string(),
+  model: z.string(),
+  apiFormat: z.enum(ModelApiFormat),
+})
+export type StudioModelBrief = z.infer<typeof StudioModelBriefSchema>
+
+/** 视频模型摘要：额外带上镜头生成需要的能力字段 */
+export const StudioVideoModelBriefSchema = StudioModelBriefSchema.extend({
+  resolutions: z.array(z.enum(VideoClipResolution)),
+  maxDurationSec: z.number().int().min(0),
+  maxReferenceImages: z.number().int().min(0),
+  supportsFirstFrame: z.boolean(),
+  supportsAudio: z.boolean(),
+})
+export type StudioVideoModelBrief = z.infer<typeof StudioVideoModelBriefSchema>
+
+/** 模型设置在运行信息中的摘要：四个环节的默认模型、视频模型目录与配置完整度 */
 export const VideoStudioModelSummarySchema = z.object({
-  /** 全局默认的本机执行引擎 */
-  defaultEngine: z.enum(AgentEngineId),
-  /** 各环节实际生效的引擎（已按「跟随默认」解析） */
-  effectiveEngines: z.object({
-    [ModelSettingCapability.VIDEO_SCRIPT]: z.enum(AgentEngineId),
-    [ModelSettingCapability.VIDEO_ANALYSIS]: z.enum(AgentEngineId),
-    [ModelSettingCapability.PRODUCT_VIEWS]: z.enum(AgentEngineId),
-  }),
-  /** 每一项配置的实际来源 */
-  sources: ModelSettingSourceMapSchema,
-  /** 可选的本机执行引擎 */
-  engineOptions: z.array(z.object({ id: z.enum(AgentEngineId), label: z.string() })),
-  /** 自定义大模型是否启用及其模型名 */
-  customModel: z.object({
-    enabled: z.boolean(),
-    model: z.string().nullable(),
-    hasApiKey: z.boolean(),
-  }),
-  /** 镜头模型目录，含每个模型支持的画质 */
-  clipModels: z.array(VideoClipModelEntrySchema),
-  defaultClipModel: VideoClipModelIdSchema,
+  scriptModel: StudioModelBriefSchema.nullable(),
+  analysisModel: StudioModelBriefSchema.nullable(),
+  productViewModel: StudioModelBriefSchema.nullable(),
+  /** 视频模型目录，含每个模型支持的能力 */
+  clipModels: z.array(StudioVideoModelBriefSchema),
+  defaultClipModel: VideoClipModelIdSchema.nullable(),
   defaultClipResolution: z.enum(VideoClipResolution),
+  configured: z.object({
+    [ModelSettingCapability.VIDEO_SCRIPT]: z.boolean(),
+    [ModelSettingCapability.VIDEO_ANALYSIS]: z.boolean(),
+    [ModelSettingCapability.PRODUCT_VIEWS]: z.boolean(),
+    [ModelSettingCapability.CLIP_GENERATION]: z.boolean(),
+  }),
 })
 export type VideoStudioModelSummary = z.infer<typeof VideoStudioModelSummarySchema>
 

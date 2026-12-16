@@ -76,7 +76,7 @@ export class VideoGenerationEntity {
     type: 'varchar',
     length: 32,
     nullable: true,
-    comment: '镜头生成模型，见 VideoClipModel；为空沿用服务端默认',
+    comment: '镜头生成模型，取模型设置中的视频模型标识；为空沿用默认视频模型',
   })
   clipModel: string | null
 

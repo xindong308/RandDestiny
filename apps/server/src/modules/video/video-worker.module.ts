@@ -1,6 +1,6 @@
 /**
  * @file 视频 worker 模块
- * @description 注册视频工作室、角色设定图、视频分析、bot 校验与 ComfyUI 镜头生成队列的处理器；只被 worker 进程（或开启 API_RUN_WORKERS 的 API 进程）引入。工作室、视频分析与设定图的执行服务、关键帧抽取器与镜头配图补边器只在这里提供（镜头合成器来自 ClipComposeModule），不从 VideoModule 导出；校验提交服务在 API 与 worker 中各自提供实例。发布为人工登记制，不再有发布队列。
+ * @description 注册视频工作室、角色设定图、视频分析、bot 校验与云端视频镜头生成队列的处理器；只被 worker 进程（或开启 API_RUN_WORKERS 的 API 进程）引入。工作室、视频分析与设定图的执行服务、关键帧抽取器与镜头配图补边器只在这里提供（镜头合成器来自 ClipComposeModule），不从 VideoModule 导出；校验提交服务在 API 与 worker 中各自提供实例。发布为人工登记制，不再有发布队列。
  */
 import { BullModule } from '@nestjs/bullmq'
 import { Module } from '@nestjs/common'
@@ -9,6 +9,7 @@ import { TypeOrmModule } from '@nestjs/typeorm'
 import type { Env } from '@configs/env.config'
 import { QueueName } from '@enums/queue.enum'
 import { AgentModule } from '@integrations/agent/agent.module'
+import { ImageGenModule } from '@integrations/image-gen/image-gen.module'
 import { ReviewerModule } from '@integrations/reviewer/reviewer.module'
 import { StorageModule } from '@integrations/storage/storage.module'
 import { VideoDownloadModule } from '@integrations/video-download/video-download.module'
@@ -59,6 +60,7 @@ import { ProductViewProcessor } from './views/product-view.processor'
       { name: QueueName.VIDEO_PRODUCT_VIEWS },
     ),
     AgentModule,
+    ImageGenModule,
     StorageModule,
     VideoGenModule,
     ReviewerModule,

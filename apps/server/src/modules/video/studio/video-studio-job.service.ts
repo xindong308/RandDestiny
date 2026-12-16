@@ -136,10 +136,7 @@ export class VideoStudioJobService {
         genreId: generation.dramaOptions?.genreId ?? null,
         applied: Boolean(update.affected),
       })
-      if (update.affected) {
-        await this.scriptReview.submitQuietly(generation.id)
-        await this.productViews.startInitialQuietly(generation.id)
-      }
+      if (update.affected) await this.scriptReview.submitQuietly(generation.id)
       return { generationId: generation.id, skipped: false }
     } catch (error) {
       await this.markFailed(STUDIO_STEP.SCRIPT, generation.id, data.attempt, error, !data.revision)

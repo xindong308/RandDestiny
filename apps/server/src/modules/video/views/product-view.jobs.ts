@@ -16,6 +16,8 @@ export interface ProductViewJobData {
   generationId: string
   /** 提交时的设定图版本号；与生成任务当前版本号不一致的任务已过期 */
   round: number
+  /** 提交时定格的图像模型标识；执行期间切换默认模型不影响本轮 */
+  modelId?: string
 }
 
 export interface ProductViewJobResult {

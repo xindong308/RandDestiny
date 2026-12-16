@@ -1,34 +1,68 @@
 /**
- * @file 镜头模型目录校验测试
- * @description 验证提交渲染前的两项目录校验：模型标识不在目录中、所选画质不被该模型支持时都返回 400 校验错误，合法组合放行；不连接数据库与 ComfyUI。
+ * @file 镜头模型能力校验测试
+ * @description 验证提交渲染前按视频模型声明的画质与时长校验，以及参考图上限裁剪与未配置模型的错误；不连接数据库与厂商服务。
  */
 import {
   ErrorCode,
-  type VideoClipModelEntryInput,
+  ModelApiFormat,
+  ModelEndpointMode,
   VideoClipGuideMode,
   VideoClipSplitMode,
 } from '@knowframe/shared'
+import type { VideoModelConfig } from '@integrations/model-runtime.port'
 import { VideoClipService } from '../clips/video-clip.service'
 import type { VideoClipEntity } from '../entities/video-clip.entity'
 import type { VideoGenerationEntity } from '../entities/video-generation.entity'
-import { describeClipSpecProblem } from '../settings/clip-model-catalog'
+import {
+  describeClipDurationProblem,
+  describeClipSpecProblem,
+  limitClipReferences,
+} from '../settings/clip-model-catalog'
 import { ModelRuntimeConfig } from '../settings/model-runtime-config.service'
 import type { ModelSettingsRecord } from '../settings/model-settings.repository'
 import { defaultModelSettings } from '../settings/model-settings.repository'
 import { fakeConfig, InMemoryRepository } from './video-studio.fakes'
 
-const MODELS: VideoClipModelEntryInput[] = [
-  { id: 'happywan', label: 'HappyWan', resolutions: ['480P', '720P', '1080P'] },
-  { id: 'wan-fast', label: '万相快速版', resolutions: ['720P'] },
-]
+const MODEL: VideoModelConfig = {
+  apiFormat: ModelApiFormat.DASHSCOPE_VIDEO,
+  endpoint: 'https://dashscope.aliyuncs.com',
+  endpointMode: ModelEndpointMode.BASE,
+  apiKey: 'sk-test',
+  id: 'wan-r2v',
+  label: '万相参考生视频',
+  model: 'wan2.7-r2v',
+  resolutions: ['720P'],
+  maxDurationSec: 15,
+  maxReferenceImages: 2,
+  supportsFirstFrame: true,
+  supportsAudio: false,
+}
 
-/** 用户保存过的设置：目录含只支持 720P 的自定义模型 */
 const savedRecord = (): ModelSettingsRecord => ({
   settings: {
     ...defaultModelSettings(),
-    clipModels: MODELS.map(model => ({ ...model, resolutions: [...model.resolutions] })),
+    models: [
+      {
+        id: MODEL.id,
+        label: MODEL.label,
+        kind: 'video',
+        model: MODEL.model,
+        apiFormat: ModelApiFormat.DASHSCOPE_VIDEO,
+        endpoint: 'https://dashscope.aliyuncs.com',
+        endpointMode: ModelEndpointMode.BASE,
+        resolutions: ['720P'],
+        maxDurationSec: 15,
+        maxReferenceImages: 2,
+        supportsFirstFrame: true,
+        supportsAudio: false,
+      },
+    ],
+    defaults: {
+      ...defaultModelSettings().defaults,
+      'clip-generation': MODEL.id,
+    },
   },
-  apiKey: null,
+  modelKeys: { [MODEL.id]: 'sk-test' },
   version: 1,
   updatedAt: new Date('2026-01-01T00:00:00.000Z'),
 })
@@ -48,53 +82,55 @@ const generationOf = (overrides: Partial<VideoGenerationEntity> = {}): VideoGene
     ...overrides,
   }) as VideoGenerationEntity
 
-const serviceOf = (): VideoClipService =>
+const serviceOf = (record: ModelSettingsRecord = savedRecord()): VideoClipService =>
   new VideoClipService(
     new InMemoryRepository<VideoClipEntity>() as never,
-    { engine: { id: 'comfyui', label: 'ComfyUI' }, prepare: jest.fn() } as never,
+    { engine: { id: 'dashscope', label: 'Wan' }, prepare: jest.fn() } as never,
     {} as never,
-    new ModelRuntimeConfig(
-      { load: async () => savedRecord() } as never,
-      fakeConfig({ MASTRA_ENGINE: undefined, COMFYUI_VIDEO_RESOLUTION: '720P' }),
-    ),
+    new ModelRuntimeConfig({ load: async () => record } as never),
+    fakeConfig({}),
   )
 
 describe('describeClipSpecProblem', () => {
-  it('模型在目录中且画质被支持时放行', () => {
-    expect(
-      describeClipSpecProblem({ models: MODELS, model: 'wan-fast', resolution: '720P' }),
-    ).toBeNull()
-  })
-
-  it('模型不在目录中时给出可读原因', () => {
-    expect(
-      describeClipSpecProblem({ models: MODELS, model: 'wan-slow', resolution: '720P' }),
-    ).toContain('不在模型设置的可选目录中')
+  it('画质被支持时放行', () => {
+    expect(describeClipSpecProblem({ model: MODEL, resolution: '720P' })).toBeNull()
   })
 
   it('画质不被该模型支持时列出可选画质', () => {
-    expect(
-      describeClipSpecProblem({ models: MODELS, model: 'wan-fast', resolution: '1080P' }),
-    ).toBe('模型 万相快速版（wan-fast）不支持 1080P 画质，可选：720P')
+    expect(describeClipSpecProblem({ model: MODEL, resolution: '1080P' })).toBe(
+      '视频模型 万相参考生视频（wan-r2v）不支持 1080P 画质，可选：720P',
+    )
+  })
+
+  it('时长超过模型上限时给出可读原因', () => {
+    expect(describeClipDurationProblem(MODEL, 20)).toContain('最多生成 15 秒')
+    expect(describeClipDurationProblem(MODEL, 50)).toContain('45 秒')
   })
 })
 
-describe('VideoClipService.validateRender 的目录校验', () => {
-  it('模型不存在时返回 400 校验错误', async () => {
+describe('limitClipReferences', () => {
+  it('超过上限时保留前 N 张参考图', () => {
+    const ref = (key: string) => ({ key, sha256: 'a'.repeat(64), extension: 'png' as const })
+    const input = {
+      description: '镜头',
+      durationSec: 3,
+      aspectRatio: '9:16' as const,
+      references: [ref('a'), ref('b'), ref('c')],
+    }
+    expect(limitClipReferences(input, 2).references).toEqual([ref('a'), ref('b')])
+  })
+})
+
+describe('VideoClipService.validateRender 的能力校验', () => {
+  it('模型不存在时返回 MODEL_NOT_CONFIGURED', async () => {
     await expect(
-      serviceOf().validateRender(generationOf({ clipModel: 'wan-slow' }), []),
-    ).rejects.toMatchObject({
-      errorCode: ErrorCode.VALIDATION_FAILED,
-      status: 400,
-    })
+      serviceOf().validateRender(generationOf({ clipModel: 'missing-model' }), []),
+    ).rejects.toMatchObject({ errorCode: ErrorCode.MODEL_NOT_CONFIGURED })
   })
 
   it('画质不被模型支持时返回 400 校验错误并说明原因', async () => {
     await expect(
-      serviceOf().validateRender(
-        generationOf({ clipModel: 'wan-fast', clipResolution: '1080P' }),
-        [],
-      ),
+      serviceOf().validateRender(generationOf({ clipResolution: '1080P' }), []),
     ).rejects.toMatchObject({
       errorCode: ErrorCode.VALIDATION_FAILED,
       status: 400,
@@ -102,22 +138,16 @@ describe('VideoClipService.validateRender 的目录校验', () => {
     })
   })
 
-  it('未选择时按目录默认模型与画质校验并放行', async () => {
-    await expect(serviceOf().validateRender(generationOf(), [])).resolves.toBeUndefined()
+  it('开启原生声音但模型不支持时返回 400', async () => {
+    await expect(
+      serviceOf().validateRender(generationOf({ clipAudio: true }), []),
+    ).rejects.toMatchObject({
+      errorCode: ErrorCode.VALIDATION_FAILED,
+      message: expect.stringContaining('不支持原生声音'),
+    })
   })
 
-  it('mock 镜头生成服务下仍按未配置处理', async () => {
-    const service = new VideoClipService(
-      new InMemoryRepository<VideoClipEntity>() as never,
-      { engine: { id: 'mock', label: '模拟镜头生成' }, prepare: jest.fn() } as never,
-      {} as never,
-      new ModelRuntimeConfig(
-        { load: async () => savedRecord() } as never,
-        fakeConfig({ MASTRA_ENGINE: undefined, COMFYUI_VIDEO_RESOLUTION: '720P' }),
-      ),
-    )
-    await expect(service.validateRender(generationOf(), [])).rejects.toMatchObject({
-      errorCode: ErrorCode.INVALID_STATE,
-    })
+  it('合法组合放行', async () => {
+    await expect(serviceOf().validateRender(generationOf(), [])).resolves.toBeUndefined()
   })
 })

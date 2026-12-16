@@ -1,6 +1,6 @@
 /**
  * @file 角色设定图服务测试
- * @description 验证设定图的生成与重新生成（为每个角色登记一条待生成记录、提交版本号、确定性 jobId、不自动重试、执行中返回 409、投递失败标记失败、没有角色时报错）、脚本完成后的首次自动生成、人工上传的角色校验与存储、切换历史版本、确认与确认后改动自动退回未确认、并发修改冲突，以及供渲染读取已确认的角色设定图；使用内存仓储、假队列与 mock 存储。
+ * @description 验证设定图的生成与重新生成（只为缺图或指定角色登记待生成记录、提交版本号与图像模型标识、确定性 jobId、不自动重试、执行中返回 409、投递失败标记失败、没有角色时报错、全部角色已有图时拒绝、选用记录未生成成功时仍算缺图）、人工上传的角色校验与存储、切换历史版本、确认与确认后改动自动退回未确认、并发修改冲突、重写脚本后旧角色的收敛，以及供渲染读取已确认的角色设定图；使用内存仓储、假队列与 mock 存储。
  */
 import { Logger } from '@nestjs/common'
 import {
@@ -86,7 +86,26 @@ describe('ProductViewService', () => {
     views = new InMemoryRepository<VideoProductViewEntity>()
     queue = new FakeQueue()
     storage = new MockStorageAdapter()
-    service = new ProductViewService(generations as never, views as never, queue as never, storage)
+    service = new ProductViewService(
+      generations as never,
+      views as never,
+      queue as never,
+      storage,
+      {
+        productViewModel: async () => ({
+          apiFormat: 'openai-images',
+          endpoint: 'https://api.openai.com/v1',
+          endpointMode: 'base',
+          apiKey: 'sk-test',
+          id: 'gpt-image-1',
+          label: 'GPT Image',
+          model: 'gpt-image-1',
+          editModel: null,
+          supportsReferenceImages: true,
+          supportsEdit: true,
+        }),
+      } as never,
+    )
   })
 
   afterEach(() => jest.restoreAllMocks())
@@ -114,7 +133,7 @@ describe('ProductViewService', () => {
       expect(queue.add).toHaveBeenCalledTimes(1)
       expect(queue.add).toHaveBeenCalledWith(
         JobName.PRODUCT_VIEWS_GENERATE,
-        { generationId: generation.id, round: 1 },
+        { generationId: generation.id, round: 1, modelId: 'gpt-image-1' },
         expect.objectContaining({ jobId: `${generation.id}-views-1`, attempts: 1 }),
       )
     })
@@ -128,9 +147,9 @@ describe('ProductViewService', () => {
       expect(queue.add).not.toHaveBeenCalled()
     })
 
-    it('附带修改意见重新生成，生成完成前保留当前选用', async () => {
+    it('指定角色并附带修改意见重新生成，生成完成前保留当前选用', async () => {
       const { generation, viewId } = await seedSelected()
-      await service.generate(generation.id, { note: '发型更利落' })
+      await service.generate(generation.id, { note: '发型更利落', characterNames: [CHARACTER] })
 
       const pending = [...views.rows.values()].filter(
         row => row.status === ProductViewStatus.PENDING,
@@ -154,6 +173,9 @@ describe('ProductViewService', () => {
 
       await expect(service.generate(generation.id, {})).rejects.toMatchObject(conflict)
       await expect(service.upload(generation.id, IMAGE, CHARACTER)).rejects.toMatchObject(conflict)
+      await expect(service.upload(generation.id, IMAGE, CHARACTER)).rejects.toThrow(
+        '本轮设定图正在生成，请稍后再上传',
+      )
       await expect(service.select(generation.id, 'x')).rejects.toMatchObject(conflict)
       await expect(service.confirm(generation.id)).rejects.toMatchObject(conflict)
       expect(queue.add).toHaveBeenCalledTimes(1)
@@ -209,7 +231,7 @@ describe('ProductViewService', () => {
   })
 
   describe('getSet', () => {
-    it('按角色分组展示，迁移前没有角色名的旧记录排在最后且旧的选用键被忽略', async () => {
+    it('只按当前脚本的角色分组，迁移前没有角色名的旧记录与旧视角键不再展示', async () => {
       const generation = seedGeneration({ productViewRound: 1 })
       // 迁移前的旧行：没有角色名、view 仍是 sheet；productViewIds 里是旧版视角键
       const legacy = await seedSucceeded(generation.id, '')
@@ -217,41 +239,95 @@ describe('ProductViewService', () => {
       generation.productViewIds = { front: legacy.id } as never
 
       const set = await service.getSet(generation.id)
-      // 角色列表中的角色在前，遗留的空角色名记录排在最后
-      expect(set.characters.map(character => character.characterName)).toEqual([CHARACTER, '角色'])
+      expect(set.characters.map(character => character.characterName)).toEqual([CHARACTER])
       expect(set.characters[0]?.history.map(item => item.id)).toEqual([view.id])
-      expect(set.characters[1]?.history.map(item => item.id)).toEqual([legacy.id])
       expect(set.characters[0]?.current).toBeNull()
       expect(set.confirmed).toBe(false)
     })
   })
 
-  describe('startInitialQuietly', () => {
-    it('版本号为 0 且有角色时自动生成', async () => {
-      const generation = seedGeneration()
-      await service.startInitialQuietly(generation.id)
-      expect(queue.add).toHaveBeenCalledTimes(1)
-      expect(views.rows.size).toBe(1)
-    })
+  describe('generate 只处理缺图或指定角色', () => {
+    it('已有设定图的角色不再生成，只为缺图角色登记记录', async () => {
+      const generation = seedGeneration({
+        characters: [
+          { name: CHARACTER, persona: '', imageUrl: null },
+          { name: '陈默', persona: '', imageUrl: null },
+        ],
+      })
+      const uploaded = await seedSucceeded(generation.id, CHARACTER)
+      generation.productViewIds = { [CHARACTER]: uploaded.id }
 
-    it('没有角色、已经生成过（版本号不为 0）或生成任务不存在时不生成', async () => {
-      const generation = seedGeneration({ characters: [] })
-      await service.startInitialQuietly(generation.id)
-      const another = seedGeneration({ productViewRound: 2 })
-      await service.startInitialQuietly(another.id)
-      await service.startInitialQuietly('missing')
-      expect(queue.add).not.toHaveBeenCalled()
-      expect(views.rows.size).toBe(0)
-    })
+      const set = await service.generate(generation.id, {})
 
-    it('投递失败只记录日志，不抛出错误', async () => {
-      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation()
-      const generation = seedGeneration()
-      queue.add.mockRejectedValueOnce(new Error('redis down'))
-      await expect(service.startInitialQuietly(generation.id)).resolves.toBeUndefined()
-      expect(warn).toHaveBeenCalledWith(
-        expect.objectContaining({ generationId: generation.id, reason: 'redis down' }),
+      const generated = [...views.rows.values()].filter(
+        row => row.status === ProductViewStatus.PENDING,
       )
+      expect(generated).toEqual([expect.objectContaining({ characterName: '陈默', round: 1 })])
+      expect(set.characters[0]?.current?.id).toBe(uploaded.id)
+      expect(queue.add).toHaveBeenCalledTimes(1)
+    })
+
+    it('指定角色时只重画这些角色', async () => {
+      const generation = seedGeneration({
+        characters: [
+          { name: CHARACTER, persona: '', imageUrl: null },
+          { name: '陈默', persona: '', imageUrl: null },
+        ],
+      })
+
+      await service.generate(generation.id, { characterNames: ['陈默'] })
+
+      expect([...views.rows.values()]).toEqual([
+        expect.objectContaining({ characterName: '陈默', status: ProductViewStatus.PENDING }),
+      ])
+      expect(queue.add).toHaveBeenCalledTimes(1)
+    })
+
+    it('全部角色都已有设定图时返回 VALIDATION_FAILED 且不投递', async () => {
+      const { generation } = await seedSelected()
+      await expect(service.generate(generation.id, {})).rejects.toMatchObject({
+        errorCode: ErrorCode.VALIDATION_FAILED,
+        status: 400,
+      })
+      expect(queue.add).not.toHaveBeenCalled()
+    })
+
+    it('指定的角色不在当前脚本中时返回 VALIDATION_FAILED', async () => {
+      const generation = seedGeneration()
+      await expect(
+        service.generate(generation.id, { characterNames: ['路人甲'] }),
+      ).rejects.toMatchObject({ errorCode: ErrorCode.VALIDATION_FAILED, status: 400 })
+      expect(queue.add).not.toHaveBeenCalled()
+    })
+
+    it('选用记录存在但没有生成成功时仍视为缺图，可以重新生成', async () => {
+      const generation = seedGeneration({ productViewRound: 1 })
+      const broken = views.seed({
+        generationId: generation.id,
+        characterName: CHARACTER,
+        view: 'sheet',
+        status: ProductViewStatus.FAILED,
+        storageKey: null,
+      })
+      generation.productViewIds = { [CHARACTER]: broken.id }
+
+      await service.generate(generation.id, {})
+
+      expect(
+        [...views.rows.values()].filter(row => row.status === ProductViewStatus.PENDING),
+      ).toEqual([expect.objectContaining({ characterName: CHARACTER, round: 2 })])
+      expect(queue.add).toHaveBeenCalledTimes(1)
+    })
+
+    it('投递的任务数据带提交时定格的图像模型标识', async () => {
+      const generation = seedGeneration()
+      await service.generate(generation.id, {})
+
+      expect(queue.jobs[0]?.data).toEqual({
+        generationId: generation.id,
+        round: 1,
+        modelId: 'gpt-image-1',
+      })
     })
   })
 
@@ -387,6 +463,44 @@ describe('ProductViewService', () => {
         errorCode: ErrorCode.INVALID_STATE,
       })
       expect(generations.rows.get(generation.id)?.productViewsConfirmedIds).toBeNull()
+    })
+
+    it('选用记录不是生成成功时不允许确认', async () => {
+      const generation = seedGeneration({ productViewRound: 1 })
+      const broken = views.seed({
+        generationId: generation.id,
+        characterName: CHARACTER,
+        view: 'sheet',
+        status: ProductViewStatus.FAILED,
+        storageKey: null,
+      })
+      generation.productViewIds = { [CHARACTER]: broken.id }
+
+      await expect(service.confirm(generation.id)).rejects.toMatchObject({
+        errorCode: ErrorCode.INVALID_STATE,
+      })
+      expect(generations.rows.get(generation.id)?.productViewsConfirmedIds).toBeNull()
+    })
+
+    it('重写脚本后旧角色不参与缺图判定与确认，也不能再切换为它的版本', async () => {
+      const generation = seedGeneration({ productViewRound: 1 })
+      const oldView = await seedSucceeded(generation.id, '旧角色')
+      const current = await seedSucceeded(generation.id)
+      generation.productViewIds = { [CHARACTER]: current.id, 旧角色: oldView.id }
+
+      const confirmed = await service.confirm(generation.id)
+      expect(confirmed.confirmed).toBe(true)
+      expect(confirmed.characters.map(character => character.characterName)).toEqual([CHARACTER])
+      expect(generations.rows.get(generation.id)?.productViewIds).toEqual({
+        [CHARACTER]: current.id,
+      })
+
+      await expect(service.select(generation.id, oldView.id)).rejects.toMatchObject({
+        errorCode: ErrorCode.NOT_FOUND,
+      })
+      await expect(service.generate(generation.id, {})).rejects.toMatchObject({
+        errorCode: ErrorCode.VALIDATION_FAILED,
+      })
     })
   })
 

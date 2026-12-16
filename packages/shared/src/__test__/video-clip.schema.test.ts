@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest'
 import { RenderVideoRequestSchema } from '../schemas/video-studio.schema'
 import { VideoClipSchema } from '../schemas/video-clip.schema'
 
-describe('ComfyUI 镜头协议', () => {
+describe('镜头素材协议', () => {
   it('声音开关未传时沿用任务设置，只接受布尔值；旧字段 generateClips 被忽略', () => {
     expect(RenderVideoRequestSchema.parse({})).toEqual({})
     expect(RenderVideoRequestSchema.parse({ clipAudio: true, regenerateClipIds: [] })).toEqual({
@@ -17,10 +17,10 @@ describe('ComfyUI 镜头协议', () => {
     expect(RenderVideoRequestSchema.safeParse({ regenerateClipIds: ['bad'] }).success).toBe(false)
     expect(RenderVideoRequestSchema.safeParse({ clipAudio: 'true' }).success).toBe(false)
   })
-  it('画质与模型只接受 HappyWan 支持的取值，未传时沿用任务设置', () => {
+  it('画质与模型只接受约定取值，未传时沿用任务设置', () => {
     expect(
-      RenderVideoRequestSchema.parse({ clipResolution: '1080P', clipModel: 'happywan-prime' }),
-    ).toMatchObject({ clipResolution: '1080P', clipModel: 'happywan-prime' })
+      RenderVideoRequestSchema.parse({ clipResolution: '1080P', clipModel: 'wan-r2v' }),
+    ).toMatchObject({ clipResolution: '1080P', clipModel: 'wan-r2v' })
     expect(RenderVideoRequestSchema.parse({ clipAudio: false })).not.toHaveProperty(
       'clipResolution',
     )
@@ -42,7 +42,7 @@ describe('ComfyUI 镜头协议', () => {
       generationId: '00000000-0000-4000-8000-000000000002',
       shotIndex: 0,
       status: 'unknown',
-      workflowVersion: 'happywan-t2v-v1',
+      apiVersion: 'dashscope-video-v1',
       durationSec: 2,
       audio: false,
       error: null,
@@ -53,7 +53,7 @@ describe('ComfyUI 镜头协议', () => {
     expect(VideoClipSchema.safeParse({ ...clip, audio: true }).success).toBe(true)
     expect(VideoClipSchema.safeParse({ ...clip, audio: undefined }).success).toBe(false)
     expect(
-      VideoClipSchema.safeParse({ ...clip, resolution: '480P', model: 'happywan-prime' }).success,
+      VideoClipSchema.safeParse({ ...clip, resolution: '480P', model: 'wan-r2v' }).success,
     ).toBe(true)
     expect(VideoClipSchema.safeParse({ ...clip, resolution: '2K' }).success).toBe(false)
     expect(VideoClipSchema.safeParse({ ...clip, shotIndex: -1 }).success).toBe(true)

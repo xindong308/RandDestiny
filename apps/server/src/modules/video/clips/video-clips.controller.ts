@@ -1,8 +1,8 @@
 /**
  * @file 镜头素材控制器
- * @description 返回指定生成任务的素材进度与媒体（签名跳转或 Range 流式返回）；写操作统一走已有渲染接口的显式生成选项。
+ * @description 返回指定生成任务的素材进度与媒体（签名跳转或 Range 流式返回），并提供人工确认厂商侧未生成（把提交结果未知的素材标记失败）的处置入口；生成仍走已有渲染接口的显式生成选项。
  */
-import { Controller, Get, Headers, Param, ParseUUIDPipe, Res } from '@nestjs/common'
+import { Controller, Get, Headers, Param, ParseUUIDPipe, Post, Res } from '@nestjs/common'
 import { ApiOkResponse, ApiOperation, ApiProduces, ApiTags } from '@nestjs/swagger'
 import { createZodDto } from 'nestjs-zod'
 import type { Response } from 'express'
@@ -25,6 +25,19 @@ export class VideoClipsController {
   @ApiOkResponse({ type: VideoClipDto, isArray: true })
   list(@Param('id', ParseUUIDPipe) id: string): Promise<VideoClip[]> {
     return this.clips.list(id)
+  }
+
+  @Post(':clipId/abandon')
+  @ApiOperation({
+    summary:
+      '确认厂商侧未生成：把提交结果未知（或提交超时卡在提交中）的素材标记为失败并说明原因，返回最新素材列表',
+  })
+  @ApiOkResponse({ type: VideoClipDto, isArray: true })
+  abandon(
+    @Param('id', ParseUUIDPipe) id: string,
+    @Param('clipId', ParseUUIDPipe) clipId: string,
+  ): Promise<VideoClip[]> {
+    return this.clips.abandon(id, clipId)
   }
 
   @Get(':clipId/media')

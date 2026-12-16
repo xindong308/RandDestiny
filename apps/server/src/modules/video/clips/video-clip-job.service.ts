@@ -89,14 +89,16 @@ export class VideoClipJobService {
   }
 
   private async loadAssets(request: VideoGenRequest): Promise<VideoGenAssets> {
-    if (request.firstFrame)
-      return { firstFrame: await this.loadImage(request.firstFrame, '首帧图片') }
-    if (request.references) {
-      const references: Buffer[] = []
-      for (const ref of request.references) references.push(await this.loadImage(ref, '参考图'))
-      return { references }
+    const firstFrame = request.firstFrame
+      ? await this.loadImage(request.firstFrame, '首帧图片')
+      : undefined
+    const references = request.references
+      ? await Promise.all(request.references.map(ref => this.loadImage(ref, '参考图')))
+      : undefined
+    return {
+      ...(firstFrame ? { firstFrame } : {}),
+      ...(references ? { references } : {}),
     }
-    return {}
   }
 
   private async assertCurrent(generation: VideoGenerationEntity): Promise<void> {
@@ -111,13 +113,15 @@ export class VideoClipJobService {
   }
 
   private async execute(clip: VideoClipEntity, generation: VideoGenerationEntity): Promise<Buffer> {
-    const parsed = VideoGenRequestSchema.safeParse(clip.request)
-    if (!parsed.success) throw BusinessException.invalidState('镜头请求快照无效，不能恢复')
-    const request = parsed.data
+    // 先复用已下载的素材：旧版本快照也能直接取回文件，不因解析失败重新付费生成
     if (clip.storageKey) {
       const saved = await this.storage.get(clip.storageKey)
       if (saved) return saved
     }
+    const parsed = VideoGenRequestSchema.safeParse(clip.request)
+    if (!parsed.success)
+      throw BusinessException.invalidState('镜头请求快照来自旧版本，无法恢复，请重新生成镜头')
+    const request = parsed.data
     if (clip.status === VideoClipStatus.FAILED)
       throw BusinessException.invalidState(clip.error ?? '镜头生成失败，请明确选择重新生成')
     let externalId = clip.externalId
@@ -147,7 +151,12 @@ export class VideoClipJobService {
           )
           throw error
         }
-        if (error instanceof VideoGenSubmissionRejectedError) {
+        if (
+          error instanceof VideoGenSubmissionRejectedError ||
+          (error instanceof IntegrationError &&
+            error.capability === 'video-gen' &&
+            !error.retryable)
+        ) {
           await this.clips.update(
             { id: clip.id, status: VideoClipStatus.SUBMITTING },
             { status: VideoClipStatus.FAILED, error: error.message },
@@ -171,17 +180,18 @@ export class VideoClipJobService {
           { id: clip.id, status: In(UNFINISHED_STATUSES) },
           {
             status: VideoClipStatus.UNKNOWN,
-            error: '队列与最近历史中未找到原提交，请在 ComfyUI 核对；自动重提已阻止。',
+            error: '未找到外部任务记录，请在厂商控制台核对；自动重提已阻止。',
           },
         )
-        throw BusinessException.invalidState('未能确认原镜头提交，请在 ComfyUI 核对后处理')
+        throw BusinessException.invalidState('未能确认原镜头提交，请在厂商控制台核对后处理')
       }
       await this.clips.update(
         { id: clip.id, status: In(UNFINISHED_STATUSES) },
         { externalId, status: VideoClipStatus.RUNNING, error: null },
       )
     }
-    const deadline = Date.now() + this.config.get('COMFYUI_GENERATION_TIMEOUT_MS', { infer: true })
+    const deadline =
+      Date.now() + this.config.get('VIDEO_GEN_GENERATION_TIMEOUT_MS', { infer: true })
     let consecutiveErrors = 0
     while (Date.now() < deadline) {
       await this.assertCurrent(generation)
@@ -192,7 +202,8 @@ export class VideoClipJobService {
           {
             status: state.status,
             providerTaskId: state.providerTaskId ?? clip.providerTaskId,
-            error: state.error ?? null,
+            // 未知状态不带原因时保留已有说明，避免覆盖掉待核对的原因
+            error: state.error ?? clip.error,
           },
         )
         if (state.status === VideoClipStatus.GENERATED) {
@@ -219,7 +230,7 @@ export class VideoClipJobService {
           throw error
         }
       }
-      await delay(this.config.get('COMFYUI_POLL_INTERVAL_MS', { infer: true }))
+      await delay(this.config.get('VIDEO_GEN_POLL_INTERVAL_MS', { infer: true }))
     }
     await this.clips.update(
       { id: clip.id, status: In(UNFINISHED_STATUSES) },
