@@ -3,11 +3,12 @@
  * @description 定义模型类型、可单独配置模型的环节、模型 API 格式与请求地址模式；前后端共用同一份取值，不再有厂商连接或厂商预设。
  */
 
-/** 模型类型：文本大模型、图像模型与视频模型 */
+/** 模型类型：文本大模型、图像模型、视频模型与多模态模型 */
 export const ModelKind = {
   LLM: 'llm',
   IMAGE: 'image',
   VIDEO: 'video',
+  MULTIMODAL: 'multimodal',
 } as const
 export type ModelKind = (typeof ModelKind)[keyof typeof ModelKind]
 
@@ -17,6 +18,7 @@ export const ModelSettingCapability = {
   VIDEO_ANALYSIS: 'video-analysis',
   PRODUCT_VIEWS: 'product-views',
   CLIP_GENERATION: 'clip-generation',
+  SHOT_REFERENCE_IMAGE: 'shot-reference-image',
 } as const
 export type ModelSettingCapability =
   (typeof ModelSettingCapability)[keyof typeof ModelSettingCapability]

@@ -64,6 +64,19 @@ const VIDEO = {
   supportsAudio: false,
 } as const
 
+const MULTIMODAL = {
+  id: 'qwen-vl-plus',
+  label: '通义多模态',
+  kind: ModelKind.MULTIMODAL,
+  model: 'qwen-vl-plus',
+  apiFormat: ModelApiFormat.DASHSCOPE_IMAGE,
+  endpoint: 'https://dashscope.aliyuncs.com',
+  endpointMode: ModelEndpointMode.BASE,
+  supportsReferenceImages: true,
+  supportsEdit: true,
+  editModel: null,
+} as const
+
 const baseSettings = () => ({
   models: [LLM, IMAGE, VIDEO],
   defaults: {
@@ -71,6 +84,7 @@ const baseSettings = () => ({
     [ModelSettingCapability.VIDEO_ANALYSIS]: null,
     [ModelSettingCapability.PRODUCT_VIEWS]: IMAGE.id,
     [ModelSettingCapability.CLIP_GENERATION]: VIDEO.id,
+    [ModelSettingCapability.SHOT_REFERENCE_IMAGE]: null,
     clipResolution: VideoClipResolution.P720,
   },
 })
@@ -137,6 +151,43 @@ describe('ModelSettingsSchema', () => {
     ).toBe(false)
   })
 
+  it('多模态模型使用图像生成格式可通过校验', () => {
+    const settings = baseSettings()
+    expect(
+      ModelSettingsSchema.safeParse({ ...settings, models: [...settings.models, MULTIMODAL] })
+        .success,
+    ).toBe(true)
+  })
+
+  it('拒绝多模态模型使用非图像生成格式', () => {
+    expect(
+      ModelSettingsSchema.safeParse({
+        ...baseSettings(),
+        models: [{ ...MULTIMODAL, apiFormat: ModelApiFormat.OPENAI_CHAT }],
+      }).success,
+    ).toBe(false)
+  })
+
+  it('接受图像模型作为分镜参考图生成的默认模型', () => {
+    const settings = baseSettings()
+    expect(
+      ModelSettingsSchema.safeParse({
+        ...settings,
+        defaults: { ...settings.defaults, [ModelSettingCapability.SHOT_REFERENCE_IMAGE]: IMAGE.id },
+      }).success,
+    ).toBe(true)
+  })
+
+  it('拒绝分镜参考图生成默认模型不是图像模型', () => {
+    const settings = baseSettings()
+    expect(
+      ModelSettingsSchema.safeParse({
+        ...settings,
+        defaults: { ...settings.defaults, [ModelSettingCapability.SHOT_REFERENCE_IMAGE]: LLM.id },
+      }).success,
+    ).toBe(false)
+  })
+
   it('拒绝非法标识与非法视频能力字段', () => {
     expect(
       ModelSettingsSchema.safeParse({ ...baseSettings(), models: [{ ...VIDEO, id: 'Wan_R2V' }] })
@@ -164,6 +215,7 @@ describe('ModelSettingsSchema', () => {
           [ModelSettingCapability.VIDEO_ANALYSIS]: null,
           [ModelSettingCapability.PRODUCT_VIEWS]: null,
           [ModelSettingCapability.CLIP_GENERATION]: null,
+          [ModelSettingCapability.SHOT_REFERENCE_IMAGE]: null,
           clipResolution: VideoClipResolution.P720,
         },
       }).success

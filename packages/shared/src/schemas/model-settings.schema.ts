@@ -18,6 +18,7 @@ import {
   MODEL_LABEL_MAX,
   MODEL_KIND_LABELS,
   MODEL_NAME_MAX,
+  isApiFormatAllowedForKind,
 } from '../constants/model-settings.constants'
 import {
   VIDEO_CLIP_MODEL_ID_PATTERN,
@@ -70,6 +71,17 @@ export const LlmModelEntrySchema = z.object({
 })
 export type LlmModelEntry = z.infer<typeof LlmModelEntrySchema>
 
+/** 多模态模型：参考图/首帧出图；使用图像生成格式 */
+export const MultimodalModelEntrySchema = z.object({
+  ...modelBaseShape,
+  kind: z.literal(ModelKind.MULTIMODAL),
+  apiFormat: z.literal(ModelApiFormat.DASHSCOPE_IMAGE),
+  supportsReferenceImages: z.boolean(),
+  supportsEdit: z.boolean(),
+  editModel: z.string().trim().max(MODEL_NAME_MAX).nullable(),
+})
+export type MultimodalModelEntry = z.infer<typeof MultimodalModelEntrySchema>
+
 /** 图像模型：角色设定图；editModel 为空时编辑沿用 model */
 export const ImageModelEntrySchema = z.object({
   ...modelBaseShape,
@@ -92,9 +104,10 @@ export const VideoModelEntrySchema = z.object({
 })
 export type VideoModelEntry = z.infer<typeof VideoModelEntrySchema>
 
-/** 模型目录条目：三类模型的判别联合 */
+/** 模型目录条目：四类模型的判别联合 */
 export const ModelCatalogEntrySchema = z.discriminatedUnion('kind', [
   LlmModelEntrySchema,
+  MultimodalModelEntrySchema,
   ImageModelEntrySchema,
   VideoModelEntrySchema,
 ])
@@ -106,6 +119,7 @@ export const ModelDefaultsSchema = z.object({
   [ModelSettingCapability.VIDEO_ANALYSIS]: VideoClipModelIdSchema.nullable(),
   [ModelSettingCapability.PRODUCT_VIEWS]: VideoClipModelIdSchema.nullable(),
   [ModelSettingCapability.CLIP_GENERATION]: VideoClipModelIdSchema.nullable(),
+  [ModelSettingCapability.SHOT_REFERENCE_IMAGE]: VideoClipModelIdSchema.nullable(),
   clipResolution: z.enum(VideoClipResolution),
 })
 export type ModelDefaults = z.infer<typeof ModelDefaultsSchema>
@@ -115,6 +129,7 @@ const EXPECTED_KIND: Record<ModelSettingCapability, ModelKind> = {
   [ModelSettingCapability.VIDEO_ANALYSIS]: ModelKind.LLM,
   [ModelSettingCapability.PRODUCT_VIEWS]: ModelKind.IMAGE,
   [ModelSettingCapability.CLIP_GENERATION]: ModelKind.VIDEO,
+  [ModelSettingCapability.SHOT_REFERENCE_IMAGE]: ModelKind.IMAGE,
 }
 
 /** 模型标识唯一、API 格式与类型匹配、默认模型类型必须匹配、默认画质被默认视频模型支持 */
@@ -140,7 +155,7 @@ function checkModelSettings(
       })
     modelById.set(model.id, model)
     const format = MODEL_API_FORMATS.find(item => item.id === model.apiFormat)
-    if (format && format.kind !== model.kind)
+    if (format && !isApiFormatAllowedForKind(model.apiFormat, model.kind))
       ctx.addIssue({
         code: 'custom',
         path: ['models', index, 'apiFormat'],
@@ -197,6 +212,7 @@ const apiKeyFields = {
 /** 保存请求中的模型条目：目录字段加上该条目自己的密钥 */
 export const UpdateModelCatalogEntrySchema = z.discriminatedUnion('kind', [
   LlmModelEntrySchema.extend(apiKeyFields),
+  MultimodalModelEntrySchema.extend(apiKeyFields),
   ImageModelEntrySchema.extend(apiKeyFields),
   VideoModelEntrySchema.extend(apiKeyFields),
 ])
@@ -230,6 +246,7 @@ const apiKeyViewFields = {
 /** 对外视图中的模型条目：只返回是否已配置密钥与末四位掩码 */
 export const ModelCatalogEntryViewSchema = z.discriminatedUnion('kind', [
   LlmModelEntrySchema.extend(apiKeyViewFields),
+  MultimodalModelEntrySchema.extend(apiKeyViewFields),
   ImageModelEntrySchema.extend(apiKeyViewFields),
   VideoModelEntrySchema.extend(apiKeyViewFields),
 ])

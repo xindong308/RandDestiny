@@ -19,6 +19,7 @@ export const MODEL_KIND_LABELS: Record<ModelKind, string> = {
   [ModelKind.LLM]: '文本模型',
   [ModelKind.IMAGE]: '图像模型',
   [ModelKind.VIDEO]: '视频模型',
+  [ModelKind.MULTIMODAL]: '多模态模型',
 }
 
 /** 各环节的展示文案、用途说明与所需模型类型 */
@@ -51,6 +52,12 @@ export const MODEL_SETTING_CAPABILITIES: readonly {
     label: '镜头生成',
     hint: '按分镜生成镜头视频素材',
     kind: ModelKind.VIDEO,
+  },
+  {
+    id: ModelSettingCapability.SHOT_REFERENCE_IMAGE,
+    label: '分镜参考图生成',
+    hint: '按分镜与参考图生成该镜头的参考图',
+    kind: ModelKind.IMAGE,
   },
 ]
 
@@ -109,9 +116,16 @@ export function modelApiFormatInfo(id: ModelApiFormat): ModelApiFormatInfo | und
   return MODEL_API_FORMATS.find(item => item.id === id)
 }
 
-/** 某个模型类型可选的 API 格式 */
+/** 某个模型类型可选的 API 格式；多模态模型沿用图像生成格式 */
 export function modelApiFormatsOfKind(kind: ModelKind): readonly ModelApiFormatInfo[] {
+  if (kind === ModelKind.MULTIMODAL)
+    return MODEL_API_FORMATS.filter(item => item.id === ModelApiFormat.DASHSCOPE_IMAGE)
   return MODEL_API_FORMATS.filter(item => item.kind === kind)
+}
+
+/** 是否允许该 API 格式用于该模型类型；多模态模型只允许 OpenAI Chat Completions */
+export function isApiFormatAllowedForKind(formatId: string, kind: ModelKind): boolean {
+  return modelApiFormatsOfKind(kind).some(item => item.id === formatId)
 }
 
 /** 请求地址模式的可读文案 */
@@ -141,6 +155,7 @@ export const DEFAULT_MODEL_SETTINGS = {
     [ModelSettingCapability.VIDEO_ANALYSIS]: null,
     [ModelSettingCapability.PRODUCT_VIEWS]: null,
     [ModelSettingCapability.CLIP_GENERATION]: null,
+    [ModelSettingCapability.SHOT_REFERENCE_IMAGE]: null,
     clipResolution: VideoClipResolution.P720,
   },
 }
