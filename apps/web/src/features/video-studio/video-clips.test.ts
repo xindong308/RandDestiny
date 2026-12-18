@@ -12,6 +12,7 @@ import {
 import {
   buildClipRenderFields,
   canRegenerateClip,
+  canRetryClip,
   captionsLabel,
   changeClipModel,
   clipAudioLabel,
@@ -83,6 +84,18 @@ describe('镜头素材展示', () => {
       expect(canRegenerateClip(clip('a', status, '1'))).toBe(false)
     expect(canRegenerateClip(clip('a', 'succeeded', '1'))).toBe(true)
     expect(canRegenerateClip(clip('a', 'failed', '1'))).toBe(true)
+  })
+  it('任意状态的分镜都显示一键重试入口', () => {
+    for (const status of [
+      'unknown',
+      'submitting',
+      'running',
+      'generated',
+      'pending',
+      'succeeded',
+      'failed',
+    ] as const)
+      expect(canRetryClip(clip('a', status, '1'))).toBe(true)
   })
   it('模型选项来自模型设置目录', () => {
     expect(clipModelOptions(CATALOG)).toEqual([

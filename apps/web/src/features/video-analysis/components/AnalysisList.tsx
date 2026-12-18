@@ -4,8 +4,9 @@
  */
 import { ReloadOutlined } from '@ant-design/icons'
 import { VIDEO_ANALYSIS_ORIGIN_LABELS, VideoAnalysisStatus } from '@knowframe/shared'
-import { Alert, Button, Card, Empty, Flex, Pagination, Skeleton, theme, Typography } from 'antd'
+import { Alert, Button, Card, Flex, Pagination, Skeleton, theme, Typography } from 'antd'
 import { useState } from 'react'
+import { PageEmpty } from '@/components/PageEmpty'
 import { ScorecardTag } from '@/components/ScorecardTag'
 import { analysisDisplayName, formatDuration } from '@/components/video-analysis/analysis-status'
 import { AnalysisStatusTag } from '@/components/video-analysis/AnalysisStatusTag'
@@ -61,11 +62,12 @@ export function AnalysisList({
       )}
       {!data && !error && <Skeleton active title={false} paragraph={{ rows: 6 }} />}
       {data && items.length === 0 && (
-        <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有分析记录">
-          <Button type="primary" onClick={onCreate}>
-            新建分析
-          </Button>
-        </Empty>
+        <PageEmpty
+          title="还没有分析记录"
+          description="上传参考视频或粘贴链接，Agent 会拆解剧本、运镜与产品呈现。"
+          actionLabel="新建分析"
+          onAction={onCreate}
+        />
       )}
       <Flex vertical gap={2}>
         {items.map(item => {

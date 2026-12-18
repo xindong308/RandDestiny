@@ -41,11 +41,11 @@
 }
 
 .analysis-list-item:hover {
-  background: #f4f7fb;
+  background: var(--kf-hover-bg);
 }
 
 .analysis-list-item:focus-visible {
-  outline: 2px solid #255ee8;
+  outline: 2px solid var(--kf-focus);
   outline-offset: 1px;
 }
 

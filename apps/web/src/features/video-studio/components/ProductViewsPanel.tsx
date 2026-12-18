@@ -2,22 +2,15 @@
  * @file 角色设定图面板
  * @description 生成视频页的“1. 角色设定图”：按剧情角色逐个展示当前选用的设定图与生成进度（含已等待时长），每个角色可上传自己的图片或让图像模型生成，支持附修改意见只为缺图角色生成、单独重画某个角色、查看并选用历史版本，最后由人工确认全部角色；确认后才能在下方生成视频，换成其他版本会退回未确认。生成中由 hook 自动轮询。
  */
-import { CheckOutlined, HistoryOutlined, ReloadOutlined, UploadOutlined } from '@ant-design/icons'
-import { VIDEO_IMAGE_MIME_TYPES, type VideoGeneration } from '@knowframe/shared'
 import {
-  Alert,
-  App,
-  Button,
-  Card,
-  Col,
-  Flex,
-  Result,
-  Row,
-  Skeleton,
-  Tag,
-  Tooltip,
-  Upload,
-} from 'antd'
+  CheckOutlined,
+  FileTextOutlined,
+  HistoryOutlined,
+  ReloadOutlined,
+  UploadOutlined,
+} from '@ant-design/icons'
+import { VIDEO_IMAGE_MIME_TYPES, type VideoGeneration } from '@knowframe/shared'
+import { Alert, App, Button, Card, Flex, Result, Skeleton, Tag, Tooltip, Upload } from 'antd'
 import { useState } from 'react'
 import { formatDateTime } from '@/lib/format'
 import { getErrorMessage } from '@/lib/request'
@@ -31,6 +24,7 @@ import {
 import { useElapsedSeconds } from '../hooks/useElapsedSeconds'
 import {
   buildViewUploadForm,
+  characterPersona,
   checkConfirmable,
   formatWaited,
   missingCharacters,
@@ -38,6 +32,7 @@ import {
   selectableVersions,
   validateViewImage,
 } from '../product-views'
+import { CharacterDescriptionModal } from './CharacterDescriptionModal'
 import { ProductViewCard } from './ProductViewCard'
 import { ProductViewHistoryModal } from './ProductViewHistoryModal'
 import { RegenerateViewsModal } from './RegenerateViewsModal'
@@ -55,6 +50,7 @@ export function ProductViewsPanel({
   const confirm = useConfirmProductViews()
   const [generateTargets, setGenerateTargets] = useState<string[] | null>(null)
   const [historyCharacter, setHistoryCharacter] = useState<string | null>(null)
+  const [descriptionCharacter, setDescriptionCharacter] = useState<string | null>(null)
   const waited = useElapsedSeconds(runningSince(set), Boolean(set?.running))
 
   const wrap = (body: React.ReactNode, extra?: React.ReactNode): React.JSX.Element => (
@@ -71,6 +67,9 @@ export function ProductViewsPanel({
   const confirmable = checkConfirmable(set)
   const missing = missingCharacters(set)
   const history = set.characters.find(character => character.characterName === historyCharacter)
+  const descriptionPersona = descriptionCharacter
+    ? (characterPersona(generation.characters, descriptionCharacter) ?? '')
+    : ''
 
   const run = async (action: () => Promise<unknown>, success: string): Promise<void> => {
     try {
@@ -164,43 +163,57 @@ export function ProductViewsPanel({
           title={`还有 ${missing.length} 个角色没有设定图：可以为每个角色上传自己的图片，或点「生成缺图角色」交给图像模型。`}
         />
       )}
-      <Row gutter={[12, 12]}>
+      <div className="product-view-grid">
         {set.characters.map(character => (
-          <Col key={character.characterName} xs={24} md={12} xl={8}>
-            <Card
-              size="small"
-              title={`角色「${character.characterName}」`}
-              extra={uploadButton(character.characterName)}
-              styles={{ body: { paddingBottom: 12 } }}
-            >
-              <ProductViewCard set={set} character={character} />
-              <Flex gap={8} style={{ marginTop: 8 }}>
+          <Card
+            key={character.characterName}
+            size="small"
+            title={
+              <Tooltip title={`角色「${character.characterName}」`}>
+                <span className="product-view-card-title">角色「{character.characterName}」</span>
+              </Tooltip>
+            }
+            extra={
+              <Flex gap={8}>
+                {uploadButton(character.characterName)}
                 <Button
-                  icon={<ReloadOutlined />}
+                  icon={<FileTextOutlined />}
                   size="small"
-                  disabled={busy}
-                  onClick={() => setGenerateTargets([character.characterName])}
+                  onClick={() => setDescriptionCharacter(character.characterName)}
                 >
-                  生成
+                  形象描述
                 </Button>
-                <Button
-                  icon={<HistoryOutlined />}
-                  size="small"
-                  disabled={busy || selectableVersions(character).length === 0}
-                  onClick={() => setHistoryCharacter(character.characterName)}
-                >
-                  历史版本
-                </Button>
-                {character.confirmed && (
-                  <Tag color="success" style={{ marginInlineStart: 'auto' }}>
-                    已确认
-                  </Tag>
-                )}
               </Flex>
-            </Card>
-          </Col>
+            }
+            styles={{ body: { paddingBottom: 12 } }}
+          >
+            <ProductViewCard set={set} character={character} />
+            <Flex gap={8} wrap style={{ marginTop: 8, rowGap: 8 }}>
+              <Button
+                icon={<ReloadOutlined />}
+                size="small"
+                disabled={busy}
+                onClick={() => setGenerateTargets([character.characterName])}
+              >
+                生成
+              </Button>
+              <Button
+                icon={<HistoryOutlined />}
+                size="small"
+                disabled={busy || selectableVersions(character).length === 0}
+                onClick={() => setHistoryCharacter(character.characterName)}
+              >
+                历史版本
+              </Button>
+              {character.confirmed && (
+                <Tag color="success" style={{ marginInlineStart: 'auto', marginInlineEnd: 0 }}>
+                  已确认
+                </Tag>
+              )}
+            </Flex>
+          </Card>
         ))}
-      </Row>
+      </div>
       <Flex gap={8} wrap>
         <Tooltip title={confirmable.ok ? undefined : confirmable.reason}>
           <Button
@@ -260,6 +273,14 @@ export function ProductViewsPanel({
             )
           }
           onClose={() => setHistoryCharacter(null)}
+        />
+      )}
+      {descriptionCharacter && (
+        <CharacterDescriptionModal
+          characterName={descriptionCharacter}
+          persona={descriptionPersona}
+          open={Boolean(descriptionCharacter)}
+          onClose={() => setDescriptionCharacter(null)}
         />
       )}
     </Flex>,

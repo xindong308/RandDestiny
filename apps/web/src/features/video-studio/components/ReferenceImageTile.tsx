@@ -7,7 +7,7 @@ import { VIDEO_IMAGE_MIME_TYPES } from '@knowframe/shared'
 import { Button, Flex, Image, Popconfirm, Typography, Upload } from 'antd'
 
 const TILE_STYLE: React.CSSProperties = {
-  maxWidth: 156,
+  width: '100%',
   aspectRatio: '1 / 1',
   borderRadius: 8,
   overflow: 'hidden',
@@ -22,6 +22,8 @@ interface ReferenceImageTileProps {
   onDelete: () => void
   /** 放在删除按钮旁的其他操作，例如替换 */
   extra?: React.ReactNode
+  /** 覆盖在图片左上角的区分标记，例如「首帧」 */
+  badge?: React.ReactNode
 }
 
 export function ReferenceImageTile({
@@ -31,14 +33,16 @@ export function ReferenceImageTile({
   deleting,
   onDelete,
   extra,
+  badge,
 }: ReferenceImageTileProps): React.JSX.Element {
   return (
     <Flex vertical gap={4}>
-      <Flex align="center" justify="center" style={TILE_STYLE}>
+      <Flex align="center" justify="center" className="reference-tile-media" style={TILE_STYLE}>
+        {badge && <span className="reference-tile-badge">{badge}</span>}
         <Image
           src={imageUrl}
           alt={alt}
-          style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }}
+          style={{ width: '100%', height: '100%', objectFit: 'contain' }}
         />
       </Flex>
       <Flex gap={4} wrap>

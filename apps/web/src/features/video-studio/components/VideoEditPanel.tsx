@@ -1,6 +1,7 @@
 /**
  * @file 视频剪辑工作区
- * @description 并排预览镜头和校对字幕，底部提交选定版本与原声设置。任务版本变化时由父级重新载入。
+ * @description 并排预览镜头和校对字幕，底部提交选定版本与原声设置。任务版本变化时由父级重新载入；
+ *   还没有镜头素材时显示统一空态并引导去「生成镜头」。
  */
 import {
   ComposeVideoRequestSchema,
@@ -10,8 +11,11 @@ import {
 } from '@knowframe/shared'
 import { Alert, App, Button, Card, Flex, Switch, Typography } from 'antd'
 import { useState } from 'react'
+import { useNavigate } from 'react-router'
+import { PageEmpty } from '@/components/PageEmpty'
 import { getErrorMessage } from '@/lib/request'
 import { useComposeVideo } from '../api/video-studio.api'
+import { videoWorkflowUrl } from '../video-workflow'
 import { initialEdit, scriptCaptions, sourceSlots } from '../video-edit'
 import { CaptionTrack } from './CaptionTrack'
 import { CaptionsSwitch } from './CaptionsSwitch'
@@ -26,6 +30,7 @@ export function VideoEditPanel({
   clips: VideoClip[]
 }): React.JSX.Element {
   const { message } = App.useApp()
+  const navigate = useNavigate()
   const compose = useComposeVideo()
   const slots = sourceSlots(generation, clips)
   const [edit, setEdit] = useState(() => initialEdit(generation, slots))
@@ -63,7 +68,17 @@ export function VideoEditPanel({
     }
   }
   if (!slots.length || !slots.some(s => s.versions.length))
-    return <Alert type="info" showIcon title="还没有可剪辑的镜头，请先生成镜头素材。" />
+    return (
+      <Card size="small">
+        <PageEmpty
+          title="还没有可剪辑的镜头"
+          description="这条任务还没有生成任何镜头素材。生成镜头后才能挑选版本、校对字幕并合成成片。"
+          actionLabel="去生成镜头"
+          onAction={() => void navigate(videoWorkflowUrl('clips', generation.id))}
+          hint="镜头生成完成后回到本页，为每个镜头选好版本即可合成。"
+        />
+      </Card>
+    )
   return (
     <Flex vertical gap={16}>
       <div className="video-edit-grid">

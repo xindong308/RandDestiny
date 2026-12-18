@@ -1,11 +1,12 @@
 /**
  * @file 单条发布详情与趋势
- * @description 发布登记表格展开行：最近一次填报的各项数据、发布文案与 Hashtag、平台链接，以及可切换指标（播放、互动、点赞、新增粉丝）的趋势折线图；趋势点来自每次人工填报记录的快照。
+ * @description 发布登记表格展开行：最近一次填报的各项明细（含市场与数据更新时间，主列只放关键指标）、
+ *   发布文案与 Hashtag、平台链接，以及可切换指标（播放、互动、点赞、新增粉丝）的趋势折线图；趋势点来自每次人工填报记录的快照。
  */
-import type { VideoPublication } from '@knowframe/shared'
+import { findPublishMarket, type VideoPublication } from '@knowframe/shared'
 import { Alert, Col, Descriptions, Empty, Flex, Row, Segmented, Spin, Tag, Typography } from 'antd'
 import { useState } from 'react'
-import { formatCompactNumber, formatDateTime } from '@/lib/format'
+import { EMPTY_VALUE, formatCompactNumber, formatDateTime } from '@/lib/format'
 import { getErrorMessage } from '@/lib/request'
 import { useVideoPublicationTrend } from '../api/video-publication.api'
 import {
@@ -73,6 +74,14 @@ export function PublicationTrendPanel({
           <Descriptions.Item label="完播率">{formatPercent(m?.completionRate)}</Descriptions.Item>
           <Descriptions.Item label="发布时间" span={2}>
             {formatDateTime(publication.publishedAt)}
+          </Descriptions.Item>
+          <Descriptions.Item label="市场">
+            {findPublishMarket(publication.market)?.label ?? publication.market}
+          </Descriptions.Item>
+          <Descriptions.Item label="数据更新">
+            {publication.metricsUpdatedAt
+              ? formatDateTime(publication.metricsUpdatedAt)
+              : EMPTY_VALUE}
           </Descriptions.Item>
           <Descriptions.Item label="平台链接" span={2}>
             {publication.externalUrl ? (

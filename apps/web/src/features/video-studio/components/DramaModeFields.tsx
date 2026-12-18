@@ -23,7 +23,7 @@ function GenreInfo({ genreId }: { genreId: DramaGenreId | undefined }): React.JS
           </Tag>
         ))}
       </div>
-      <div style={{ marginTop: 4, fontSize: 12, color: 'var(--ant-color-text-tertiary, #999)' }}>
+      <div style={{ marginTop: 4, fontSize: 12, color: 'var(--ant-color-text-tertiary)' }}>
         素材要求：{genre.materials}；建议成片时长 {genre.durationRange[0]}–{genre.durationRange[1]}{' '}
         秒。
       </div>

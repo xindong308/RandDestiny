@@ -1,6 +1,6 @@
 /**
  * @file 生成前审核状态
- * @description 区分未保存编辑和审核失效。定向优化可继续使用旧建议，但不能覆盖手工改稿或绕过生成前审核。
+ * @description 区分未保存编辑和审核失效。生成前审核可选：`matchesReviewedDraft` 只用于判断当前草稿是否仍对应当前审核（供审核面板提示过期），不再参与生成按钮禁用；定向优化可继续使用旧建议，但不能覆盖手工改稿。
  */
 import type { RenderVideoRequest, VideoGeneration } from '@knowframe/shared'
 

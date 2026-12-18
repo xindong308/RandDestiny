@@ -39,7 +39,7 @@ export function buildRenderColumns(actions: RenderRowActions): ColumnsType<Video
     {
       title: '来源',
       dataIndex: 'source',
-      width: 72,
+      width: '10%',
       render: (source: VideoRenderSource) => (
         <Tag color={RENDER_SOURCE_META[source].color}>{RENDER_SOURCE_META[source].label}</Tag>
       ),
@@ -47,15 +47,14 @@ export function buildRenderColumns(actions: RenderRowActions): ColumnsType<Video
     {
       title: '发布',
       key: 'publish',
-      width: 120,
+      width: '18%',
       render: (_, render) => <RenderPublishStatus renderId={render.id} />,
     },
-    { title: '登记时间', dataIndex: 'createdAt', width: 170, render: formatDateTime },
+    { title: '登记时间', dataIndex: 'createdAt', width: '22%', render: formatDateTime },
     {
       title: '操作',
       key: 'action',
-      width: 116,
-      fixed: 'end',
+      width: '14%',
       render: (_, render) => (
         <Space size={0}>
           <Button type="link" size="small" onClick={() => actions.onPreview(render)}>

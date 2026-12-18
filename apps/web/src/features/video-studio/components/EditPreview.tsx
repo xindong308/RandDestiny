@@ -45,7 +45,7 @@ export function EditPreview({
           <div
             style={{
               position: 'relative',
-              background: '#111',
+              background: 'black',
               borderRadius: 8,
               overflow: 'hidden',
             }}

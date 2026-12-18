@@ -1,10 +1,10 @@
 /**
  * @file “发布与数据”标签页
- * @description 展示成片发布登记记录与人工填报的数据：顶部汇总卡片，表格按平台筛选并按最近登记 / 播放 / 互动率排序，展开行查看单条趋势；支持单条人工填报播放与互动数据（写入趋势快照）、打开平台链接。可由“视频列表”或发布对话框带上成片筛选进入。
+ * @description 展示成片发布登记记录与人工填报的数据：顶部汇总卡片，表格按平台筛选并按最近登记 / 播放 / 互动率排序，
+ *   主列只保留视频、投放位置、播放、互动率与操作，其余指标与趋势放在展开行；首屏加载用骨架，无记录时使用统一空态。
  */
 import { ReloadOutlined } from '@ant-design/icons'
 import {
-  findPublishMarket,
   PUBLISH_PLATFORMS,
   type PublishPlatform,
   type VideoPublication,
@@ -21,6 +21,7 @@ import {
   InputNumber,
   Modal,
   Select,
+  Skeleton,
   Slider,
   Space,
   Table,
@@ -29,7 +30,9 @@ import {
 } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
 import { useState } from 'react'
-import { EMPTY_VALUE, formatCompactNumber, formatDateTime } from '@/lib/format'
+import { PageEmpty } from '@/components/PageEmpty'
+import { formatCompactNumber } from '@/lib/format'
+import { useTableScroll } from '@/lib/page-layout'
 import { getErrorMessage } from '@/lib/request'
 import {
   type PublicationFilters,
@@ -185,17 +188,6 @@ export function PublicationTab({
       setPage(1)
     }
 
-  const metricColumn = (
-    title: string,
-    pick: (publication: VideoPublication) => number | undefined,
-  ) => ({
-    title,
-    key: title,
-    width: 80,
-    align: 'right' as const,
-    render: (_: unknown, publication: VideoPublication) => formatCompactNumber(pick(publication)),
-  })
-
   const columns: ColumnsType<VideoPublication> = [
     {
       title: '视频',
@@ -210,51 +202,28 @@ export function PublicationTab({
     {
       title: '投放位置',
       dataIndex: 'placement',
-      width: 190,
+      width: '16%',
+      ellipsis: true,
       render: (_, publication) => placementLabel(publication.placement),
     },
     {
-      title: '市场',
-      dataIndex: 'market',
-      width: 90,
-      render: (_, publication) =>
-        findPublishMarket(publication.market)?.label ?? publication.market,
+      title: '播放',
+      key: 'views',
+      width: '10%',
+      align: 'right',
+      render: (_, publication) => formatCompactNumber(publication.metrics?.views),
     },
-    {
-      title: '发布时间',
-      dataIndex: 'publishedAt',
-      width: 170,
-      render: (value: string | null) => (value ? formatDateTime(value) : EMPTY_VALUE),
-    },
-    metricColumn('播放', p => p.metrics?.views),
-    metricColumn('点赞', p => p.metrics?.likes),
-    metricColumn('评论', p => p.metrics?.comments),
-    metricColumn('分享', p => p.metrics?.shares),
     {
       title: '互动率',
       key: 'engagementRate',
-      width: 80,
+      width: '10%',
       align: 'right',
       render: (_, p) => formatPercent(p.metrics?.engagementRate, 2),
     },
     {
-      title: '完播率',
-      key: 'completionRate',
-      width: 80,
-      align: 'right',
-      render: (_, p) => formatPercent(p.metrics?.completionRate),
-    },
-    {
-      title: '数据更新',
-      dataIndex: 'metricsUpdatedAt',
-      width: 170,
-      render: (value: string | null) => (value ? formatDateTime(value) : EMPTY_VALUE),
-    },
-    {
       title: '操作',
       key: 'action',
-      width: 150,
-      fixed: 'right',
+      width: '20%',
       render: (_, publication) => (
         <Space size={0}>
           <Button type="link" size="small" onClick={() => setEditing(publication)}>
@@ -271,6 +240,7 @@ export function PublicationTab({
   ]
 
   const error = list.error ?? stats.error
+  const tableScroll = useTableScroll()
 
   return (
     <Flex vertical gap={12}>
@@ -315,28 +285,43 @@ export function PublicationTab({
           {error && (
             <Alert type="error" showIcon title={`读取发布数据失败：${getErrorMessage(error)}`} />
           )}
-          <Table
-            rowKey="id"
-            size="small"
-            columns={columns}
-            dataSource={list.data?.items}
-            loading={list.isFetching && !list.data}
-            scroll={{ x: 1400 }}
-            expandable={{
-              expandedRowRender: publication => <PublicationTrendPanel publication={publication} />,
-            }}
-            pagination={{
-              current: page,
-              pageSize: PAGE_SIZE,
-              total: list.data?.total ?? 0,
-              onChange: setPage,
-              showSizeChanger: false,
-            }}
-            locale={{
-              emptyText:
-                '还没有发布登记。在“视频列表”或生成结果中点击“登记发布”，把发布到抖音的视频链接登记进来。',
-            }}
-          />
+          {/* 首屏加载用骨架，避免先闪一次空态 */}
+          {!list.data && !error ? (
+            <Skeleton active title={false} paragraph={{ rows: 4 }} />
+          ) : (
+            <Table
+              rowKey="id"
+              size="small"
+              columns={columns}
+              dataSource={list.data?.items}
+              loading={list.isFetching && Boolean(list.data)}
+              scroll={tableScroll}
+              tableLayout="fixed"
+              expandable={{
+                expandedRowRender: publication => (
+                  <PublicationTrendPanel publication={publication} />
+                ),
+              }}
+              pagination={{
+                current: page,
+                pageSize: PAGE_SIZE,
+                total: list.data?.total ?? 0,
+                onChange: setPage,
+                showSizeChanger: false,
+              }}
+              locale={{
+                emptyText: (
+                  <PageEmpty
+                    title="还没有发布登记"
+                    description="在成片列表里点击「发布」，把已发到社媒平台的视频链接登记进来，就能在这里跟踪播放与互动。"
+                    actionLabel="刷新列表"
+                    onAction={() => void list.refetch()}
+                    hint="登记后可以填报播放与互动数据，每次填报都会留下趋势点。"
+                  />
+                ),
+              }}
+            />
+          )}
         </Flex>
       </Card>
       <MetricsModal publication={editing} onClose={() => setEditing(undefined)} />

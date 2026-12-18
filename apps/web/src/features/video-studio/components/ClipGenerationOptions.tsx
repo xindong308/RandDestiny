@@ -1,15 +1,17 @@
 /**
  * @file 镜头生成选项与进度
- * @description 从模型设置目录选择镜头模型，并按所选模型过滤画质；同时选择生成方式、引导方式与素材原声，展示生成进度、付费重做选项与「确认未生成」的人工处置入口。
+ * @description 从模型设置目录选择镜头模型，并按所选模型过滤画质；同时选择生成方式、引导方式与素材原声，展示生成进度、逐镜头分镜参考图（可批量 AI 生成）、付费重做与「确认未生成」入口；「再次计费」与「重新生成」可用性与主生成按钮一致，不依赖生成前审核。
  */
-import type {
-  VideoClip,
-  VideoClipResolution,
-  VideoGeneration,
-  VideoStudioMeta,
+import {
+  VideoClipSplitMode,
+  type VideoClip,
+  type VideoClipResolution,
+  type VideoGeneration,
+  type VideoStudioMeta,
 } from '@knowframe/shared'
-import { Alert, App, Flex, Select, Skeleton, Typography } from 'antd'
+import { Alert, App, Button, Flex, Select, Skeleton, Typography } from 'antd'
 import { getErrorMessage } from '@/lib/request'
+import { useGenerateShotReference, useShotReferences } from '../api/shot-references.api'
 import { useAbandonVideoClip, useVideoClips } from '../api/video-studio.api'
 import {
   changeClipModel,
@@ -30,7 +32,8 @@ interface Props {
   /** 模型设置摘要；镜头模型与可选画质来自其中的目录 */
   models: VideoStudioMeta['models'] | undefined
   disabled: boolean
-  reviewed: boolean
+  /** 当前内容能否生成（设定图已确认、草稿合法、引擎已配置）；决定再次计费与重新生成入口是否可用 */
+  canGenerate: boolean
   selected: string[]
   spec: ClipSpec
   modes: ClipModes
@@ -40,11 +43,13 @@ interface Props {
   onModesChange: (modes: ClipModes) => void
   onAudioChange: (audio: boolean) => void
   onSelectionChange: (ids: string[]) => void
+  onRetry: (clip: VideoClip) => void
 }
 
 export function ClipGenerationOptions(props: Props): React.JSX.Element {
-  const { generation, available, models, selected, spec, modes, audio, hasFirstFrame } = props
-  const { onSelectionChange, onSpecChange, onModesChange, onAudioChange } = props
+  const { generation, available, models, selected, spec, modes, audio, hasFirstFrame, canGenerate } =
+    props
+  const { onSelectionChange, onSpecChange, onModesChange, onAudioChange, onRetry } = props
   const disabled = props.disabled || !available
   const catalog = models?.clipModels
   const { data, isLoading, error } = useVideoClips(
@@ -54,6 +59,21 @@ export function ClipGenerationOptions(props: Props): React.JSX.Element {
   )
   const { message } = App.useApp()
   const abandon = useAbandonVideoClip(generation.id)
+  const shotReferenceQuery = useShotReferences(generation.id)
+  const generateShotReference = useGenerateShotReference()
+  const perShot = modes.splitMode === VideoClipSplitMode.PER_SHOT
+
+  const handleGenerateAllShotReferences = async (): Promise<void> => {
+    try {
+      for (let shotIndex = 0; shotIndex < generation.shots.length; shotIndex += 1) {
+        await generateShotReference.mutateAsync({ generationId: generation.id, shotIndex })
+      }
+      message.success('已提交所有分镜参考图生成')
+    } catch (failure) {
+      message.error(`批量生成失败：${getErrorMessage(failure)}`)
+    }
+  }
+
   const handleAbandon = async (clip: VideoClip): Promise<void> => {
     try {
       await abandon.mutateAsync(clip.id)
@@ -111,18 +131,44 @@ export function ClipGenerationOptions(props: Props): React.JSX.Element {
         onChange={onAudioChange}
       />
       <Alert type="info" showIcon title={notice.title} description={notice.description} />
+      {perShot && (
+        <Flex gap={8} align="center" wrap>
+          <Button
+            size="small"
+            disabled={props.disabled || generateShotReference.isPending}
+            loading={generateShotReference.isPending}
+            onClick={() => void handleGenerateAllShotReferences()}
+          >
+            批量 AI 生成参考图
+          </Button>
+          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+            为当前脚本的每个分镜生成一张参考图/首帧
+          </Typography.Text>
+        </Flex>
+      )}
       {error && (
         <Alert type="error" showIcon title={`读取镜头进度失败：${getErrorMessage(error)}`} />
+      )}
+      {perShot && shotReferenceQuery.error && (
+        <Alert
+          type="error"
+          showIcon
+          title={`读取分镜参考图失败：${getErrorMessage(shotReferenceQuery.error)}`}
+        />
       )}
       {isLoading ? (
         <Skeleton active paragraph={{ rows: 2 }} />
       ) : data?.length ? (
         <ClipProgressTable
           clips={data}
+          shotReferences={shotReferenceQuery.data ?? []}
+          perShot={perShot}
+          referenceDisabled={props.disabled}
           models={catalog}
           selected={selected}
-          selectionDisabled={disabled || !props.reviewed}
+          selectionDisabled={disabled || !canGenerate}
           onSelectionChange={onSelectionChange}
+          onRetry={onRetry}
           onAbandon={clip => void handleAbandon(clip)}
           abandoningId={abandon.isPending ? abandon.variables : undefined}
         />

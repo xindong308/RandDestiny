@@ -151,8 +151,12 @@ export function ModelSettingsPanel({ view }: ModelSettingsPanelProps): React.JSX
             value={modelLabel(values, values.defaults[ModelSettingCapability.CLIP_GENERATION])}
           />
           <HeroStat
+            label="分镜参考图生成"
+            value={modelLabel(values, values.defaults[ModelSettingCapability.SHOT_REFERENCE_IMAGE])}
+          />
+          <HeroStat
             label="模型类型"
-            value={`文本 ${values.models.filter(model => model.kind === ModelKind.LLM).length} · 图像 ${values.models.filter(model => model.kind === ModelKind.IMAGE).length} · 视频 ${values.models.filter(model => model.kind === ModelKind.VIDEO).length}`}
+            value={`文本 ${values.models.filter(model => model.kind === ModelKind.LLM).length} · 图像 ${values.models.filter(model => model.kind === ModelKind.IMAGE).length} · 视频 ${values.models.filter(model => model.kind === ModelKind.VIDEO).length} · 多模态 ${values.models.filter(model => model.kind === ModelKind.MULTIMODAL).length}`}
           />
         </div>
       </section>

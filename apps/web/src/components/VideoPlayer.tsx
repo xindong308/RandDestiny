@@ -14,7 +14,9 @@ interface VideoPlayerProps {
 const VIDEO_STYLE: React.CSSProperties = {
   width: '100%',
   maxHeight: 360,
-  background: '#000',
+  boxSizing: 'border-box',
+  background: 'black',
+  border: '1px solid var(--kf-card-border)',
   borderRadius: 8,
 }
 

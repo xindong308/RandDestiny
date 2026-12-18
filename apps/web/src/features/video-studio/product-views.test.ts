@@ -1,14 +1,21 @@
 /**
  * @file 角色设定图展示规则测试
- * @description 覆盖按角色分组的最新版本与可回选版本、缺图角色清单、确认条件与原因（任一角色缺图、全部确认）、轮询判断、生成开始时间与等待时长文案，以及上传图片校验与表单构造（带角色名）。
+ * @description 覆盖按角色分组的最新版本与可回选版本、缺图角色清单、确认条件与原因（任一角色缺图、全部确认）、轮询判断、生成开始时间与等待时长文案、按角色名取形象描述的「有描述 / 空描述 / 角色不存在」情况，以及上传图片校验与表单构造（带角色名）。
  */
-import type { ProductViewCharacter, ProductViewItem, ProductViewSet } from '@knowframe/shared'
+import type {
+  ProductViewCharacter,
+  ProductViewItem,
+  ProductViewSet,
+  VideoCharacter,
+} from '@knowframe/shared'
 import { VIDEO_MAX_IMAGE_BYTES } from '@knowframe/shared'
 import { describe, expect, it } from 'vitest'
 import {
   buildViewUploadForm,
+  characterPersona,
   checkConfirmable,
   formatWaited,
+  hasPersona,
   isCharacterGenerating,
   latestAttempt,
   missingCharacters,
@@ -176,5 +183,27 @@ describe('validateViewImage / buildViewUploadForm', () => {
     const form = buildViewUploadForm(blob, '林小满')
     expect(form.get('image')).toBeInstanceOf(Blob)
     expect(form.get('characterName')).toBe('林小满')
+  })
+})
+
+const videoCharacter = (name: string, persona: string): VideoCharacter => ({
+  name,
+  persona,
+  imageUrl: null,
+})
+
+describe('characterPersona / hasPersona', () => {
+  const characters = [videoCharacter('林小满', '温柔善良，出身书香门第'), videoCharacter('陈默', '')]
+
+  it('有描述时按角色名返回原文并判定为已填写，空描述判定为未填写', () => {
+    expect(characterPersona(characters, '林小满')).toBe('温柔善良，出身书香门第')
+    expect(hasPersona(characterPersona(characters, '林小满'))).toBe(true)
+    expect(characterPersona(characters, '陈默')).toBe('')
+    expect(hasPersona(characterPersona(characters, '陈默'))).toBe(false)
+  })
+
+  it('角色不存在返回 undefined，视为未填写', () => {
+    expect(characterPersona(characters, '周野')).toBeUndefined()
+    expect(hasPersona(characterPersona(characters, '周野'))).toBe(false)
   })
 })

@@ -1,8 +1,7 @@
 /**
  * @file “素材与脚本”标签页
- * @description 新建时展示完整创作表单，有任务时并排展示素材与脚本，生成记录可切换当前任务。
+ * @description 新建时展示完整创作表单，有任务时按双栏展示：任务信息在左侧辅助栏，脚本与提示词在右侧主栏；生成记录可切换当前任务。
  */
-import { Col, Flex, Row } from 'antd'
 import { useRef } from 'react'
 import { GenerationBrief } from './GenerationBrief'
 import { GenerationForm } from './GenerationForm'
@@ -32,26 +31,26 @@ export function GenerateTab({
   }
 
   return (
-    <Flex vertical gap={16}>
+    <div className="page-stack">
       <div ref={topRef} className="video-brief-start">
         {generationId ? (
-          <Row gutter={[16, 16]} align="top">
-            <Col xs={24} lg={9}>
+          <div className="page-two-col">
+            <aside className="page-col-aside">
               <GenerationBrief generationId={generationId} onNew={onNewGeneration} />
-            </Col>
-            <Col xs={24} lg={15}>
+            </aside>
+            <div>
               <GenerationPanel
                 generationId={generationId}
                 onViewPublications={onViewPublications}
                 onProduce={onProduce}
               />
-            </Col>
-          </Row>
+            </div>
+          </div>
         ) : (
           <GenerationForm onCreated={generation => openFromHistory(generation.id)} />
         )}
       </div>
       <GenerationHistory selectedId={generationId} onOpen={openFromHistory} />
-    </Flex>
+    </div>
   )
 }

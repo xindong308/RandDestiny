@@ -24,6 +24,7 @@ const KIND_COLOR: Record<ModelKind, string> = {
   [ModelKind.LLM]: 'blue',
   [ModelKind.IMAGE]: 'purple',
   [ModelKind.VIDEO]: 'green',
+  [ModelKind.MULTIMODAL]: 'cyan',
 }
 
 export function ModelCatalogCard({

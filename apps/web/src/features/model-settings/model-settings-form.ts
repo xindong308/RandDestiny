@@ -3,6 +3,7 @@
  * @description 负责「接口视图 ↔ 页面表单值」的转换：每个模型条目自带 API 格式、请求地址、地址模式与独立密钥；保存前校验模型标识唯一与格式、格式与类型匹配、地址、缺密钥、默认模型类型与默认画质。页面组件只负责渲染。
  */
 import {
+  isApiFormatAllowedForKind,
   isHttpUrl,
   MODEL_API_FORMATS,
   ModelApiFormat,
@@ -14,6 +15,7 @@ import {
   ModelSettingCapability,
   MODEL_SETTING_CAPABILITIES,
   type ModelSettingsView,
+  modelApiFormatsOfKind,
   type UpdateModelSettingsRequest,
   type VideoClipResolution,
   VideoClipModelIdSchema,
@@ -60,9 +62,9 @@ export function apiFormatLabel(apiFormat: ModelApiFormat): string {
   return apiFormatInfo(apiFormat)?.label ?? apiFormat
 }
 
-/** 某个模型类型可选的 API 格式 */
+/** 某个模型类型可选的 API 格式；多模态模型沿用 OpenAI Chat Completions 格式 */
 export function apiFormatsOfKind(kind: ModelKind): readonly ModelApiFormatInfo[] {
-  return MODEL_API_FORMATS.filter(item => item.kind === kind)
+  return modelApiFormatsOfKind(kind)
 }
 
 export function modelsOfKind(models: ModelFormValues[], kind: ModelKind): ModelFormValues[] {
@@ -104,7 +106,7 @@ function toFormValuesOf(model: ModelCatalogEntryView): ModelFormValues {
     hasSavedKey: model.hasApiKey,
     clearApiKey: false,
   }
-  if (model.kind === ModelKind.IMAGE)
+  if (model.kind === ModelKind.IMAGE || model.kind === ModelKind.MULTIMODAL)
     return {
       ...base,
       supportsReferenceImages: model.supportsReferenceImages,
@@ -156,8 +158,8 @@ export function newModel(kind: ModelKind, apiFormat?: ModelApiFormat): ModelForm
     apiKey: '',
     hasSavedKey: false,
     clearApiKey: false,
-    supportsReferenceImages: kind === ModelKind.IMAGE,
-    supportsEdit: kind === ModelKind.IMAGE,
+    supportsReferenceImages: kind === ModelKind.IMAGE || kind === ModelKind.MULTIMODAL,
+    supportsEdit: kind === ModelKind.IMAGE || kind === ModelKind.MULTIMODAL,
     editModel: '',
     resolutions: kind === ModelKind.VIDEO ? ['720P'] : [],
     maxDurationSec: 15,
@@ -189,6 +191,16 @@ function toRequestModel(model: ModelFormValues): UpdateModelSettingsRequest['mod
       editModel: model.editModel.trim() || null,
       ...keyFields,
     }
+  if (model.kind === ModelKind.MULTIMODAL)
+    return {
+      ...common,
+      kind: ModelKind.MULTIMODAL,
+      apiFormat: ModelApiFormat.DASHSCOPE_IMAGE,
+      supportsReferenceImages: model.supportsReferenceImages,
+      supportsEdit: model.supportsEdit,
+      editModel: model.editModel.trim() || null,
+      ...keyFields,
+    }
   if (model.kind === ModelKind.VIDEO)
     return {
       ...common,
@@ -200,7 +212,7 @@ function toRequestModel(model: ModelFormValues): UpdateModelSettingsRequest['mod
       supportsAudio: model.supportsAudio,
       ...keyFields,
     }
-  return { ...common, kind: ModelKind.LLM, ...keyFields }
+  return { ...common, kind: model.kind, ...keyFields }
 }
 
 export function buildUpdateRequest(values: ModelSettingsFormValues): UpdateModelSettingsRequest {
@@ -232,6 +244,7 @@ const EXPECTED_KIND: Record<ModelSettingCapability, ModelKind> = {
   [ModelSettingCapability.VIDEO_ANALYSIS]: ModelKind.LLM,
   [ModelSettingCapability.PRODUCT_VIEWS]: ModelKind.IMAGE,
   [ModelSettingCapability.CLIP_GENERATION]: ModelKind.VIDEO,
+  [ModelSettingCapability.SHOT_REFERENCE_IMAGE]: ModelKind.IMAGE,
 }
 
 /** 保存前的可读提示；返回 null 表示可以提交 */
@@ -247,7 +260,7 @@ export function findFormProblem(values: ModelSettingsFormValues): string | null 
     modelIds.add(id)
     const format = apiFormatInfo(model.apiFormat)
     if (!format) return `模型「${name}」的 API 格式无效`
-    if (format.kind !== model.kind)
+    if (!isApiFormatAllowedForKind(model.apiFormat, model.kind))
       return `「${format.label}」不能用于${modelKindLabel(model.kind)}`
     if (!model.endpoint.trim()) return `请填写模型「${name}」的请求地址`
     if (!isHttpUrl(model.endpoint.trim()))

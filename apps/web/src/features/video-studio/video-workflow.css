@@ -1,7 +1,7 @@
-/* 视频制作共用的步骤导航、表单布局、参考图与字幕校对区。 */
+/* 视频制作共用的步骤导航、表单布局、参考图与字幕校对区；颜色取自主题变量，深浅两套自动跟随。 */
 .video-workflow {
   max-width: 100%;
-  color: #52617a;
+  color: var(--kf-muted);
 }
 
 .video-workflow ol,
@@ -20,7 +20,7 @@
 
 .video-workflow li > .anticon {
   font-size: 10px;
-  color: #8594ab;
+  color: var(--kf-muted);
   margin-inline: 4px;
 }
 .video-step {
@@ -40,9 +40,9 @@
   justify-content: center;
   width: 21px;
   height: 21px;
-  border: 1px solid #ccd6e5;
+  border: 1px solid var(--kf-line);
   border-radius: 50%;
-  background: white;
+  background: var(--ant-color-bg-container);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
   box-sizing: border-box;
@@ -50,23 +50,23 @@
     background-color 0.16s ease,
     border-color 0.16s ease;
 }
-/* 当前步骤整体加浅蓝底，比只实心序号更容易一眼定位 */
+/* 当前步骤整体加一层选中底色，比只实心序号更容易一眼定位 */
 .video-step[aria-current] {
-  color: #1747b8;
+  color: var(--kf-selected-ink);
   font-weight: 600;
-  background: #e9f0ff;
-  box-shadow: inset 0 0 0 1px rgba(37, 94, 232, 0.16);
+  background: var(--kf-selected-bg);
+  box-shadow: inset 0 0 0 1px var(--kf-selected-ring);
 }
 .video-step[aria-current] .video-step-number {
-  background: #255ee8;
-  border-color: #255ee8;
-  color: white;
-  box-shadow: 0 4px 10px -6px rgba(37, 94, 232, 0.9);
+  background: var(--kf-blue);
+  border-color: var(--kf-blue);
+  color: #ffffff;
+  box-shadow: 0 4px 10px -6px var(--kf-tab-ring);
 }
 a.video-step:hover,
 a.video-step:focus-visible {
-  background: #eaf1ff;
-  color: #164bbf;
+  background: var(--kf-selected-bg);
+  color: var(--kf-selected-ink);
 }
 
 .video-task-picker {
@@ -77,7 +77,6 @@ a.video-step:focus-visible {
   scroll-margin-top: 12px;
 }
 .video-brief-grid,
-.video-sheet-grid,
 .video-script-grid,
 .video-edit-grid,
 .video-mix-controls {
@@ -92,9 +91,55 @@ a.video-step:focus-visible {
 }
 .video-brief-grid > *,
 .video-script-grid > *,
-.video-edit-grid > *,
+.video-edit-grid > * {
+  min-width: 0;
+}
+/* 生成视频页素材区：角色设定图与参考图/首帧纵向堆叠、各自占满整行 */
+.video-sheet-grid {
+  display: grid;
+  gap: 16px;
+  grid-template-columns: minmax(0, 1fr);
+}
 .video-sheet-grid > * {
   min-width: 0;
+}
+/* 素材图片网格：角色设定图与参考图/首帧共用同一套规则（200px 正方形、同一间距档位），图片多时容器内横向滚动，不向下堆叠 */
+.product-view-grid,
+.reference-image-grid {
+  display: grid;
+  gap: var(--kf-gap-sm);
+  grid-auto-flow: column;
+  grid-auto-columns: 200px;
+  align-items: start;
+  overflow-x: auto;
+  padding-bottom: 4px;
+}
+.product-view-grid > *,
+.reference-image-grid > * {
+  min-width: 0;
+}
+/* 参考图/首帧格子里覆盖在图片左上角的区分标记 */
+.reference-tile-media {
+  position: relative;
+}
+.reference-tile-badge {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 2;
+  padding: 1px 8px;
+  font-size: 12px;
+  line-height: 20px;
+  color: #ffffff;
+  background: var(--kf-blue);
+  border-radius: 999px;
+}
+/* 卡片头里的角色名超长时省略，完整名称由外层 Tooltip 提供 */
+.product-view-card-title {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .video-brief-form .ant-form-item,
 .video-generation-editor .ant-form-item {
@@ -121,13 +166,11 @@ a.video-step:focus-visible {
   bottom: 0;
   margin-top: 16px;
   padding: 12px 16px;
-  border: 1px solid #e3e8f0;
-  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid var(--kf-card-border);
+  background: var(--kf-header-bg);
   backdrop-filter: saturate(1.2) blur(8px);
   border-radius: 12px;
-  box-shadow:
-    0 1px 2px rgba(20, 41, 74, 0.04),
-    0 -10px 26px -24px rgba(20, 41, 74, 0.4);
+  box-shadow: var(--kf-shadow-card);
 }
 .video-generation-editor .video-submit-bar {
   position: static;
@@ -149,7 +192,7 @@ a.video-step:focus-visible {
 }
 .video-caption-ruler {
   font-size: 12px;
-  color: #52617a;
+  color: var(--kf-muted);
   font-variant-numeric: tabular-nums;
 }
 .video-caption-bars {
@@ -157,49 +200,85 @@ a.video-step:focus-visible {
   flex: 1;
   height: 30px;
   border-radius: 5px;
-  background: #eef2f8;
+  background: var(--kf-input-bg);
 }
 .video-caption-bars button {
   position: absolute;
   inset-block: 0;
   box-sizing: border-box;
-  border: 1px solid white;
+  border: 1px solid var(--ant-color-bg-container);
   padding: 0;
   overflow: hidden;
   border-radius: 5px;
-  background: #dce8ff;
-  color: #174cba;
+  background: var(--kf-selected-bg);
+  color: var(--kf-selected-ink);
   cursor: pointer;
   font: inherit;
 }
 .video-caption-bars button:hover,
 .video-caption-bars button:focus-visible {
-  background: #255ee8;
-  color: white;
+  background: var(--kf-blue);
+  color: #ffffff;
 }
 .video-cue {
   padding: 10px;
-  border: 1px solid #e6ebf3;
+  border: 1px solid var(--kf-card-border);
   border-radius: 10px;
-  background: #ffffff;
+  background: var(--ant-color-bg-container);
   transition:
     background-color 0.16s ease,
     border-color 0.16s ease;
 }
 .video-cue:focus-within {
-  background: #f6f9ff;
-  border-color: #9ebafa;
+  background: var(--kf-hover-bg);
+  border-color: var(--kf-blue);
 }
 .video-cue .ant-input-number {
   font-variant-numeric: tabular-nums;
 }
 .video-cue .ant-input-number-suffix {
-  color: #64758d;
+  color: var(--kf-muted);
 }
-@media (max-width: 1199px) {
-  .video-sheet-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
+/* 分镜时间轴：左侧起始时间刻度，右侧条目卡片，相邻条目用分割线分隔 */
+.video-shot-timeline {
+  display: flex;
+  flex-direction: column;
+  gap: var(--kf-gap-sm);
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.video-shot-item {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr);
+  gap: var(--kf-gap-sm);
+  padding-bottom: var(--kf-gap-sm);
+  border-bottom: 1px solid var(--kf-line);
+}
+.video-shot-item:last-child {
+  padding-bottom: 0;
+  border-bottom: none;
+}
+.video-shot-time {
+  padding-top: 9px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.video-shot-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 9px 12px;
+  border: 1px solid var(--kf-card-border);
+  border-radius: 10px;
+  background: var(--ant-color-bg-container);
+}
+.video-shot-line {
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
 }
 @media (max-width: 1099px) {
   .video-brief-grid,

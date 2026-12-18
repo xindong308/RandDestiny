@@ -131,6 +131,11 @@ export function canRegenerateClip(clip: VideoClip): boolean {
   return clip.status === VideoClipStatus.SUCCEEDED || clip.status === VideoClipStatus.FAILED
 }
 
+/** 任意状态的分镜都提供一键重新生成入口；能否提交由生成服务的可用状态另行控制 */
+export function canRetryClip(_clip: VideoClip): boolean {
+  return true
+}
+
 export function latestClips(clips: VideoClip[]): VideoClip[] {
   const latest = new Map<number, VideoClip>()
   for (const clip of [...clips].sort((a, b) => b.createdAt.localeCompare(a.createdAt))) {

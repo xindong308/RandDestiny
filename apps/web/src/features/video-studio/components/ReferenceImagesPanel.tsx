@@ -7,7 +7,7 @@ import {
   type VideoGeneration,
   VideoReferenceRole,
 } from '@knowframe/shared'
-import { App, Button, Card, Col, Flex, Result, Row, Skeleton, Tag, Typography } from 'antd'
+import { App, Button, Card, Flex, Result, Skeleton, Tag, Typography } from 'antd'
 import { useState } from 'react'
 import { getErrorMessage } from '@/lib/request'
 import {
@@ -18,8 +18,6 @@ import {
 import { validateViewImage } from '../product-views'
 import { remainingReferenceSlots } from '../reference-images'
 import { ReferenceImageTile, UploadButton, UploadTile } from './ReferenceImageTile'
-
-const REFERENCE_COL = { xs: 12, sm: 8, lg: 6, xl: 12, xxl: 8 }
 
 interface ReferenceImagesPanelProps {
   generation: VideoGeneration
@@ -135,57 +133,47 @@ function ImageEditor({
 
   return (
     <>
-      <Row gutter={[24, 16]}>
-        <Col xs={24} sm={8} lg={6} xl={9} xxl={7}>
-          <Flex vertical gap={8}>
-            <Typography.Text strong>首帧图（可选）</Typography.Text>
-            {hint('仅在首帧优先时用作开头。再次上传会替换。')}
-            {firstFrame ? (
-              <ReferenceImageTile
-                imageUrl={firstFrame.imageUrl}
-                alt="首帧图"
-                disabled={disabled}
-                deleting={deletingId === firstFrame.id}
-                onDelete={() => handleDelete(firstFrame.id)}
-                extra={<UploadButton label="替换" {...firstFrameUpload} />}
-              />
-            ) : (
-              <UploadTile label="上传首帧图" {...firstFrameUpload} />
-            )}
-          </Flex>
-        </Col>
-        <Col xs={24} sm={16} lg={18} xl={15} xxl={17}>
-          <Flex vertical gap={8}>
-            <Typography.Text strong>
-              参考图（{set.references.length}/{VIDEO_MAX_REFERENCE_IMAGES}）
-            </Typography.Text>
-            {hint('产品细节、使用场景或包装，用于整段视频。')}
-            <Row gutter={[12, 12]}>
-              {set.references.map((image, index) => (
-                <Col key={image.id} {...REFERENCE_COL}>
-                  <ReferenceImageTile
-                    imageUrl={image.imageUrl}
-                    alt={`参考图 ${index + 1}`}
-                    disabled={disabled}
-                    deleting={deletingId === image.id}
-                    onDelete={() => handleDelete(image.id)}
-                  />
-                </Col>
-              ))}
-              {remaining > 0 && (
-                <Col {...REFERENCE_COL}>
-                  <UploadTile
-                    label="添加参考图"
-                    disabled={disabled}
-                    uploading={uploadingRole === VideoReferenceRole.REFERENCE}
-                    onSelect={file => selectImage(VideoReferenceRole.REFERENCE, file)}
-                  />
-                </Col>
-              )}
-            </Row>
-          </Flex>
-        </Col>
-      </Row>
+      <Flex vertical gap={8}>
+        <Flex gap={8} align="baseline" wrap>
+          <Typography.Text strong>
+            参考图（{set.references.length}/{VIDEO_MAX_REFERENCE_IMAGES}）
+          </Typography.Text>
+          {hint('首帧图仅在首帧优先时用作开头，再次上传会替换；参考图补充产品细节、使用场景或包装。')}
+        </Flex>
+        <div className="reference-image-grid">
+          {firstFrame ? (
+            <ReferenceImageTile
+              badge="首帧"
+              imageUrl={firstFrame.imageUrl}
+              alt="首帧图"
+              disabled={disabled}
+              deleting={deletingId === firstFrame.id}
+              onDelete={() => handleDelete(firstFrame.id)}
+              extra={<UploadButton label="替换" {...firstFrameUpload} />}
+            />
+          ) : (
+            <UploadTile label="上传首帧图" {...firstFrameUpload} />
+          )}
+          {set.references.map((image, index) => (
+            <ReferenceImageTile
+              key={image.id}
+              imageUrl={image.imageUrl}
+              alt={`参考图 ${index + 1}`}
+              disabled={disabled}
+              deleting={deletingId === image.id}
+              onDelete={() => handleDelete(image.id)}
+            />
+          ))}
+          {remaining > 0 && (
+            <UploadTile
+              label="添加参考图"
+              disabled={disabled}
+              uploading={uploadingRole === VideoReferenceRole.REFERENCE}
+              onSelect={file => selectImage(VideoReferenceRole.REFERENCE, file)}
+            />
+          )}
+        </div>
+      </Flex>
       {selection && (
         <Flex gap={8} align="center" wrap>
           <Typography.Text style={{ flex: '1 1 180px', overflowWrap: 'anywhere' }}>

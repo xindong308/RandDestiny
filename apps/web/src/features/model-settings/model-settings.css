@@ -1,14 +1,49 @@
-/* 模型设置页：深色概览横幅与编号分区的引擎选择、自定义大模型接口、镜头模型目录。 */
+/* 模型设置页：深色概览横幅与编号分区的引擎选择、自定义大模型接口、镜头模型目录；颜色全部走 --ms-* 变量，深浅两套取值在下方两个变量块中定义。 */
 .model-settings {
-  --ms-ink: #152238;
-  --ms-blue: #255ee8;
-  --ms-line: #e3e8f0;
-  --ms-muted: #5c6c83;
-  --ms-accent: #b4551f;
+  --ms-ink: var(--kf-page-title);
+  --ms-blue: var(--kf-blue);
+  --ms-line: var(--kf-line);
+  --ms-muted: var(--kf-muted);
+  --ms-on-accent: #ffffff;
+  --ms-hero-bg:
+    radial-gradient(120% 200% at 100% 0%, rgba(88, 148, 255, 0.32), transparent 44%),
+    radial-gradient(90% 160% at 0% 100%, rgba(37, 94, 232, 0.24), transparent 48%),
+    linear-gradient(135deg, #0d1a30 0%, #12264e 56%, #0e1d3a 100%);
+  --ms-hero-shadow: 0 20px 42px -26px rgba(11, 26, 51, 0.6);
+  --ms-hero-ink: #eaf1ff;
+  --ms-hero-desc: #b9c9e6;
+  --ms-hero-kicker: #9dbaff;
+  --ms-hero-mark: #6ea0ff;
+  --ms-hero-label: #93a9d4;
+  --ms-section-bg: #ffffff;
+  --ms-section-shadow: 0 6px 20px -18px rgba(22, 48, 90, 0.25);
+  --ms-head-bg: linear-gradient(180deg, #fbfcfe, #f7f9fc);
+  --ms-soft-bg: #f6f9ff;
+  --ms-dashed: #c8d6f0;
+  --ms-save-shadow: 0 -6px 20px rgba(22, 48, 90, 0.04);
   max-width: 1120px;
   display: flex;
   flex-direction: column;
   gap: 20px;
+}
+
+/* 暗色下横幅换成同色系更亮一档的渐变，并用 1px 内描边与页面背景拉开层次；卡片底色随主题抬亮一级 */
+:root[data-theme='dark'] .model-settings {
+  --ms-hero-bg:
+    radial-gradient(120% 200% at 100% 0%, rgba(112, 166, 255, 0.3), transparent 44%),
+    radial-gradient(90% 160% at 0% 100%, rgba(66, 124, 244, 0.26), transparent 48%),
+    linear-gradient(135deg, #16294a 0%, #1f3a67 56%, #172b4c 100%);
+  --ms-hero-shadow:
+    inset 0 0 0 1px rgba(122, 165, 255, 0.28),
+    0 22px 44px -28px rgba(0, 0, 0, 0.85);
+  --ms-section-bg: #161e2b;
+  --ms-section-shadow:
+    0 1px 2px rgba(0, 0, 0, 0.45),
+    0 12px 26px -22px rgba(0, 0, 0, 0.8);
+  --ms-head-bg: linear-gradient(180deg, #1c2534, #18202d);
+  --ms-soft-bg: #182231;
+  --ms-dashed: #3a4d6b;
+  --ms-save-shadow: 0 -6px 24px rgba(0, 0, 0, 0.45);
 }
 
 .model-hero {
@@ -16,12 +51,9 @@
   overflow: hidden;
   padding: 26px 28px 24px;
   border-radius: 16px;
-  color: #eaf1ff;
-  background:
-    radial-gradient(120% 200% at 100% 0%, rgba(88, 148, 255, 0.32), transparent 44%),
-    radial-gradient(90% 160% at 0% 100%, rgba(37, 94, 232, 0.24), transparent 48%),
-    linear-gradient(135deg, #0d1a30 0%, #12264e 56%, #0e1d3a 100%);
-  box-shadow: 0 20px 42px -26px rgba(11, 26, 51, 0.6);
+  color: var(--ms-hero-ink);
+  background: var(--ms-hero-bg);
+  box-shadow: var(--ms-hero-shadow);
 }
 .model-hero::after {
   content: '';
@@ -31,8 +63,8 @@
   opacity: 0.32;
   background-image: radial-gradient(rgba(255, 255, 255, 0.2) 1px, transparent 1px);
   background-size: 20px 20px;
-  -webkit-mask-image: linear-gradient(120deg, transparent 6%, #000 52%);
-  mask-image: linear-gradient(120deg, transparent 6%, #000 52%);
+  -webkit-mask-image: linear-gradient(120deg, transparent 6%, black 52%);
+  mask-image: linear-gradient(120deg, transparent 6%, black 52%);
 }
 .model-hero-head {
   position: relative;
@@ -46,7 +78,7 @@
   font-size: 11px;
   letter-spacing: 0.16em;
   text-transform: uppercase;
-  color: #9dbaff;
+  color: var(--ms-hero-kicker);
   margin-bottom: 10px;
 }
 .model-hero-kicker::before {
@@ -54,21 +86,21 @@
   width: 22px;
   height: 2px;
   border-radius: 1px;
-  background: #6ea0ff;
+  background: var(--ms-hero-mark);
 }
 .model-hero-title {
   font-size: 26px;
   line-height: 1.2;
   letter-spacing: -0.02em;
   font-weight: 700;
-  color: #ffffff;
+  color: var(--ms-on-accent);
 }
 .model-hero-desc {
   margin-top: 6px;
   max-width: 68ch;
   font-size: 13px;
   line-height: 1.65;
-  color: #b9c9e6;
+  color: var(--ms-hero-desc);
 }
 .model-hero-stats {
   position: relative;
@@ -89,13 +121,13 @@
 .model-hero-stat-label {
   font-size: 11px;
   letter-spacing: 0.02em;
-  color: #93a9d4;
+  color: var(--ms-hero-label);
   margin-bottom: 4px;
 }
 .model-hero-stat-value {
   font-size: 15px;
   font-weight: 600;
-  color: #ffffff;
+  color: var(--ms-on-accent);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -104,8 +136,8 @@
 .model-section {
   border: 1px solid var(--ms-line);
   border-radius: 14px;
-  background: #ffffff;
-  box-shadow: 0 6px 20px -18px rgba(22, 48, 90, 0.25);
+  background: var(--ms-section-bg);
+  box-shadow: var(--ms-section-shadow);
   overflow: hidden;
 }
 .model-section-head {
@@ -114,13 +146,13 @@
   gap: 10px;
   padding: 14px 18px;
   border-bottom: 1px solid var(--ms-line);
-  background: linear-gradient(180deg, #fbfcfe, #f7f9fc);
+  background: var(--ms-head-bg);
 }
 .model-section-no {
   font-family: ui-monospace, 'SFMono-Regular', 'JetBrains Mono', Consolas, monospace;
   font-size: 12px;
   font-weight: 600;
-  color: #ffffff;
+  color: var(--ms-on-accent);
   background: var(--ms-blue);
   border-radius: 6px;
   padding: 2px 7px;
@@ -164,9 +196,9 @@
   gap: 8px;
   margin-top: 12px;
   padding: 12px;
-  border: 1px dashed #c8d6f0;
+  border: 1px dashed var(--ms-dashed);
   border-radius: 9px;
-  background: #f6f9ff;
+  background: var(--ms-soft-bg);
 }
 .model-custom-inline .ant-btn {
   align-self: flex-start;
@@ -181,10 +213,10 @@
   gap: 12px;
   flex-wrap: wrap;
   padding: 14px 18px;
-  border: 1px solid #e3e8f0;
+  border: 1px solid var(--ms-line);
   border-radius: 12px;
-  background: #ffffff;
-  box-shadow: 0 -6px 20px rgba(22, 48, 90, 0.04);
+  background: var(--ms-section-bg);
+  box-shadow: var(--ms-save-shadow);
 }
 
 @media (max-width: 760px) {

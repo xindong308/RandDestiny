@@ -1,9 +1,14 @@
 /**
  * @file 脚本与提示词编辑
- * @description 保存分镜并发起素材审核，保护未保存编辑免受定向优化覆盖。只有当前版本完成审核后才能确认付费生成。
+ * @description 保存分镜并发起素材审核与镜头生成，保护未保存编辑免受定向优化覆盖。生成前审核可选：未审核也可直接生成，审核状态仅用于提示与定向优化；失败分镜可在素材列表一键单独重试，其可用性与主生成按钮一致，不依赖生成前审核。
  */
-import { ScorecardVerdict, type VideoGeneration, type VideoStudioMeta } from '@knowframe/shared'
-import { App, Button, Divider, Flex, Form, Tooltip } from 'antd'
+import {
+  ScorecardVerdict,
+  type VideoClip,
+  type VideoGeneration,
+  type VideoStudioMeta,
+} from '@knowframe/shared'
+import { Alert, App, Button, Divider, Flex, Form, Tooltip } from 'antd'
 import { useState } from 'react'
 import { getErrorMessage } from '@/lib/request'
 import { useReferenceImages } from '../api/reference-images.api'
@@ -87,11 +92,10 @@ export function GenerationEditor({
       : !references
         ? '正在读取参考图'
         : undefined
+  const renderable = !reviewBlocked && result.ok && Boolean(draft.script.trim())
   const current =
-    !reviewBlocked &&
-    result.ok &&
-    Boolean(draft.script.trim()) &&
-    matchesReviewedDraft(generation, { ...result.value, ...settings })
+    renderable && matchesReviewedDraft(generation, { ...result.value, ...settings })
+  const notReviewed = renderable && !current
   const savedSpec = initialClipSpec(generation, models)
   const unsaved =
     !result.ok ||
@@ -113,13 +117,15 @@ export function GenerationEditor({
     }
   }
 
-  const handleRender = (): void => {
-    if (!current || !result.ok) return
+  const handleRender = (retryIds?: string[]): void => {
+    if (!renderable || !result.ok) return
+    const regenerateIds = retryIds ?? redo ?? []
+    const runInput = { ...clipInput, regenerateClipIds: regenerateIds }
     const submit = async (): Promise<void> => {
       try {
         await render.mutateAsync({
           id: generation.id,
-          body: { ...result.value, ...settings, regenerateClipIds: redo },
+          body: { ...result.value, ...settings, regenerateClipIds: regenerateIds },
         })
         message.success('已开始生成镜头素材')
       } catch (error) {
@@ -129,13 +135,19 @@ export function GenerationEditor({
     const card = generation.scriptReview.scorecard
     const hasIssues = card && (card.verdict !== ScorecardVerdict.PASS || card.issues.length > 0)
     modal.confirm({
-      title: hasIssues ? 'Bot 仍有修改建议，确认继续生成？' : '确认生成镜头素材',
-      content: describeClipRun(clipInput, models?.clipModels),
+      title: hasIssues
+        ? 'Bot 仍有修改建议，确认继续生成？'
+        : retryIds
+          ? '确认重新生成该镜头素材'
+          : '确认生成镜头素材',
+      content: describeClipRun(runInput, models?.clipModels),
       okText: '确认生成',
       cancelText: '返回编辑',
       onOk: submit,
     })
   }
+
+  const retryClip = (clip: VideoClip): void => handleRender([clip.id])
 
   return (
     <div className="video-generation-editor">
@@ -164,7 +176,7 @@ export function GenerationEditor({
         available={available}
         models={models}
         disabled={disabled}
-        reviewed={current}
+        canGenerate={renderable}
         selected={regenerateClipIds}
         spec={clipSpec}
         modes={clipModes}
@@ -174,6 +186,7 @@ export function GenerationEditor({
         onModesChange={setClipModes}
         onAudioChange={setClipAudio}
         onSelectionChange={setRegenerateClipIds}
+        onRetry={retryClip}
       />
       <Divider />
       <ScriptReviewPanel
@@ -188,19 +201,32 @@ export function GenerationEditor({
           unsaved ? '脚本、分镜或生成设置有未保存的修改。请先保存并审核，再按建议优化。' : undefined
         }
       />
-      {current && (
-        <Flex gap={8} wrap className="video-submit-bar">
-          <Tooltip title={renderBlockedReason(viewsConfirmed, available)}>
-            <Button
-              type="primary"
-              loading={render.isPending}
-              disabled={disabled || !viewsConfirmed || !available}
-              onClick={handleRender}
-            >
-              {actions.renderLabel}
-            </Button>
-          </Tooltip>
-        </Flex>
+      {renderable && (
+        <>
+          {notReviewed && (
+            <Alert
+              type="info"
+              showIcon
+              title={
+                generation.productionReviewCurrent
+                  ? '当前内容已偏离最近一次审核版本，仍可直接生成'
+                  : '当前内容尚未经过 Bot 审核，可直接继续生成'
+              }
+            />
+          )}
+          <Flex gap={8} wrap className="video-submit-bar">
+            <Tooltip title={renderBlockedReason(viewsConfirmed, available)}>
+              <Button
+                type="primary"
+                loading={render.isPending}
+                disabled={disabled || !viewsConfirmed || !available}
+                onClick={() => handleRender()}
+              >
+                {actions.renderLabel}
+              </Button>
+            </Tooltip>
+          </Flex>
+        </>
       )}
     </div>
   )

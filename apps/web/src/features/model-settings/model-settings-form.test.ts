@@ -70,6 +70,7 @@ const VIEW: ModelSettingsView = {
     [ModelSettingCapability.VIDEO_ANALYSIS]: null,
     [ModelSettingCapability.PRODUCT_VIEWS]: 'gpt-image-1',
     [ModelSettingCapability.CLIP_GENERATION]: 'wan-r2v',
+    [ModelSettingCapability.SHOT_REFERENCE_IMAGE]: null,
     clipResolution: '720P',
   },
   version: 3,
@@ -115,6 +116,20 @@ describe('buildUpdateRequest', () => {
       supportsAudio: false,
     })
   })
+
+  it('保存多模态模型保留多模态类型而非文本模型', () => {
+    const values = toFormValues(VIEW)
+    values.models.push({
+      ...values.models[0]!,
+      id: 'qwen-vl-plus',
+      label: '通义多模态',
+      kind: ModelKind.MULTIMODAL,
+      model: 'qwen-vl-plus',
+      apiFormat: ModelApiFormat.DASHSCOPE_IMAGE,
+    })
+    const multi = buildUpdateRequest(values).models.find(model => model.id === 'qwen-vl-plus')
+    expect(multi?.kind).toBe(ModelKind.MULTIMODAL)
+  })
 })
 
 describe('newModel', () => {
@@ -150,6 +165,9 @@ describe('apiFormatsOfKind', () => {
       ModelApiFormat.OPENAI_IMAGES,
       ModelApiFormat.DASHSCOPE_IMAGE,
     ])
+    expect(apiFormatsOfKind(ModelKind.MULTIMODAL).map(item => item.id)).toEqual([
+      ModelApiFormat.DASHSCOPE_IMAGE,
+    ])
   })
 })
 
@@ -170,6 +188,7 @@ describe('findFormProblem', () => {
       [ModelSettingCapability.VIDEO_ANALYSIS]: null,
       [ModelSettingCapability.PRODUCT_VIEWS]: null,
       [ModelSettingCapability.CLIP_GENERATION]: null,
+      [ModelSettingCapability.SHOT_REFERENCE_IMAGE]: null,
       clipResolution: '720P',
     }
     expect(findFormProblem(values)).toBeNull()
@@ -189,6 +208,19 @@ describe('findFormProblem', () => {
     const values = toFormValues(VIEW)
     values.models[2]!.apiFormat = ModelApiFormat.OPENAI_CHAT
     expect(findFormProblem(values)).toContain('不能用于视频模型')
+  })
+
+  it('多模态模型使用图像生成格式放行', () => {
+    const values = toFormValues(VIEW)
+    values.models.push({
+      ...values.models[0]!,
+      id: 'qwen-vl-plus',
+      label: '通义多模态',
+      kind: ModelKind.MULTIMODAL,
+      model: 'qwen-vl-plus',
+      apiFormat: ModelApiFormat.DASHSCOPE_IMAGE,
+    })
+    expect(findFormProblem(values)).toBeNull()
   })
 
   it('请求地址必须是 HTTP(S)', () => {

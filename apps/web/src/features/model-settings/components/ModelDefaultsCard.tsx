@@ -25,6 +25,7 @@ const EXPECTED_KIND: Record<ModelSettingCapability, ModelKind> = {
   [ModelSettingCapability.VIDEO_ANALYSIS]: ModelKind.LLM,
   [ModelSettingCapability.PRODUCT_VIEWS]: ModelKind.IMAGE,
   [ModelSettingCapability.CLIP_GENERATION]: ModelKind.VIDEO,
+  [ModelSettingCapability.SHOT_REFERENCE_IMAGE]: ModelKind.IMAGE,
 }
 
 const RESOLUTION_OPTIONS = Object.values(Resolution).map(value => ({ value, label: value }))

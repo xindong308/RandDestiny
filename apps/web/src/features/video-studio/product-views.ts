@@ -1,11 +1,12 @@
 /**
  * @file 角色设定图展示规则
- * @description 角色设定图（每个剧情角色一张外观设定图）按角色分组的版本状态标签、每组最新一次生成、可回选的历史版本、还没有设定图的角色、能否确认与不能确认的原因、是否需要轮询、本次生成的开始时间与已等待时长文案，以及人工上传图片的前端校验与请求体构造（参考图上传共用同一校验）。纯函数，便于单测。
+ * @description 角色设定图（每个剧情角色一张外观设定图）按角色分组的版本状态标签、每组最新一次生成、可回选的历史版本、还没有设定图的角色、能否确认与不能确认的原因、是否需要轮询、本次生成的开始时间与已等待时长文案、按角色名取脚本产出的形象描述，以及人工上传图片的前端校验与请求体构造（参考图上传共用同一校验）。纯函数，便于单测。
  */
 import {
   type ProductViewCharacter,
   type ProductViewItem,
   type ProductViewSet,
+  type VideoCharacter,
   ProductViewStatus,
   VIDEO_IMAGE_MIME_TYPES,
   VIDEO_MAX_IMAGE_BYTES,
@@ -104,4 +105,17 @@ export function buildViewUploadForm(file: Blob, characterName: string): FormData
   form.append('image', file)
   form.append('characterName', characterName)
   return form
+}
+
+/** 按角色名从生成任务的剧情角色里取脚本产出的人设描述；角色不存在时返回 undefined */
+export function characterPersona(
+  characters: readonly VideoCharacter[],
+  characterName: string,
+): string | undefined {
+  return characters.find(character => character.name === characterName)?.persona
+}
+
+/** 角色人设描述是否已填写（去除首尾空白后非空） */
+export function hasPersona(persona: string | undefined): boolean {
+  return Boolean(persona?.trim())
 }
