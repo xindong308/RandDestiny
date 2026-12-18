@@ -7,7 +7,7 @@ import { STORAGE_PORT, type StoragePort } from '@integrations/storage/storage.po
 import { readImageSize, sniffImage, type ImageSize } from '@utils/image.util'
 import { sha256 } from '@utils/hash.util'
 import { ImagePadder } from '../media/image-padder'
-import { type ClipImageRef, type ClipPlanAssets } from './clip-plan'
+import { type ClipImageRef, type ClipPlanAssets, type ShotReferenceImages } from './clip-plan'
 
 export const CLIP_IMAGE_MIN_RATIO = 0.4
 export const CLIP_IMAGE_MAX_RATIO = 2.5
@@ -44,15 +44,20 @@ export class ClipImageFitter {
     for (const [name, ref] of Object.entries(assets.characterViews)) {
       characterViews[name] = await this.fit(generationId, ref)
     }
-    const shotReferences: Record<number, ClipImageRef> = {}
-    for (const [index, ref] of Object.entries(assets.shotReferences ?? {})) {
-      shotReferences[Number(index)] = await this.fit(generationId, ref)
+    const shotImages: Record<number, ShotReferenceImages> = {}
+    for (const [index, images] of Object.entries(assets.shotImages ?? {})) {
+      shotImages[Number(index)] = {
+        ...(images.firstFrame
+          ? { firstFrame: await this.fit(generationId, images.firstFrame) }
+          : {}),
+        references: await Promise.all(images.references.map(ref => this.fit(generationId, ref))),
+      }
     }
     return {
       characterViews,
       references,
       ...(assets.firstFrame ? { firstFrame: await this.fit(generationId, assets.firstFrame) } : {}),
-      ...(Object.keys(shotReferences).length ? { shotReferences } : {}),
+      ...(Object.keys(shotImages).length ? { shotImages } : {}),
     }
   }
 

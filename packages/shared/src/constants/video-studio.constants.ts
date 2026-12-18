@@ -123,6 +123,8 @@ export const RATING_SUMMARY_MAX_LIMIT = 1000
 
 /** 每个生成任务可上传的参考图上限（不含首帧图与角色设定图） */
 export const VIDEO_MAX_REFERENCE_IMAGES = 6
+/** 每个分镜可拥有的分镜参考图/首帧上限（首帧最多 1 张，合计不超过该值） */
+export const VIDEO_MAX_SHOT_REFERENCES = 3
 /** 角色设定图生成时附带的修改意见上限 */
 export const PRODUCT_VIEW_MAX_NOTE = 500
 /** 角色设定图接口返回的历史版本上限 */

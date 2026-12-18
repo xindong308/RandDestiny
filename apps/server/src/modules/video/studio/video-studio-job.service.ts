@@ -190,14 +190,12 @@ export class VideoStudioJobService {
     const { firstFrame, references } = await this.referenceImages.loadForRender(generation)
     const perShot =
       (generation.clipSplitMode ?? VideoClipSplitMode.PER_SHOT) === VideoClipSplitMode.PER_SHOT
-    const shotReferences = perShot
-      ? await this.shotReferences.succeededShotReferences(generation)
-      : undefined
+    const shotImages = perShot ? await this.shotReferences.succeededShotImages(generation) : undefined
     return this.clipJobs.generate(generation, {
       characterViews,
       references,
       firstFrame,
-      ...(shotReferences ? { shotReferences } : {}),
+      ...(shotImages ? { shotImages } : {}),
     })
   }
 

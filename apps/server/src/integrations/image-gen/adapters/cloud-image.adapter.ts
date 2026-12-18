@@ -8,6 +8,7 @@ import { ModelApiFormat } from '@knowframe/shared'
 import { sniffImage } from '@utils/image.util'
 import { describeNetworkError, IntegrationError } from '../../integration.error'
 import type { EngineInfo, ImageAsset } from '../../integration.types'
+import { describeProviderError } from '../../provider-error'
 import {
   imageEditUrl,
   imageText2ImageUrl,
@@ -468,11 +469,11 @@ export class CloudImageGenAdapter implements ImageGenPort {
       )
     }
     if (!response.ok) {
-      const detail = (await response.text().catch(() => '')).slice(0, 200)
+      const rawBody = await response.text().catch(() => '')
       const retryable = response.status === 408 || response.status === 429 || response.status >= 500
       throw new IntegrationError(
         CAPABILITY,
-        `云端图像模型返回 HTTP ${response.status}：${detail}`,
+        `云端图像生成失败：${describeProviderError(response.status, rawBody)}`,
         retryable,
       )
     }

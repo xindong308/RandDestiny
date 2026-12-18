@@ -123,7 +123,7 @@ export function modelApiFormatsOfKind(kind: ModelKind): readonly ModelApiFormatI
   return MODEL_API_FORMATS.filter(item => item.kind === kind)
 }
 
-/** 是否允许该 API 格式用于该模型类型；多模态模型只允许 OpenAI Chat Completions */
+/** 是否允许该 API 格式用于该模型类型；多模态模型沿用图像生成格式 */
 export function isApiFormatAllowedForKind(formatId: string, kind: ModelKind): boolean {
   return modelApiFormatsOfKind(kind).some(item => item.id === formatId)
 }

@@ -40,10 +40,12 @@ const validationFailed = (message: string): BusinessException =>
 
 export function referenceImageStorageKey(
   generationId: string,
+  role: VideoReferenceRole,
   imageId: string,
   ext: string,
 ): string {
-  return `video-studio/references/${generationId}/${imageId}.${ext}`
+  const roleDir = role === VideoReferenceRole.FIRST_FRAME ? 'first-frame' : 'reference'
+  return `video-studio/generations/${generationId}/references/${roleDir}/${imageId}.${ext}`
 }
 
 const ORDER = { createdAt: 'ASC', id: 'ASC' } as const
@@ -84,7 +86,7 @@ export class ReferenceImageService {
     }
 
     const imageId = randomUUID()
-    const storageKey = referenceImageStorageKey(id, imageId, sniffed.extension)
+    const storageKey = referenceImageStorageKey(id, role, imageId, sniffed.extension)
     await this.storage.put({
       key: storageKey,
       body: image.buffer,

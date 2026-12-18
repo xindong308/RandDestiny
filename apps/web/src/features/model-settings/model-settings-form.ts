@@ -62,13 +62,18 @@ export function apiFormatLabel(apiFormat: ModelApiFormat): string {
   return apiFormatInfo(apiFormat)?.label ?? apiFormat
 }
 
-/** 某个模型类型可选的 API 格式；多模态模型沿用 OpenAI Chat Completions 格式 */
+/** 某个模型类型可选的 API 格式；多模态模型沿用图像生成格式 */
 export function apiFormatsOfKind(kind: ModelKind): readonly ModelApiFormatInfo[] {
   return modelApiFormatsOfKind(kind)
 }
 
 export function modelsOfKind(models: ModelFormValues[], kind: ModelKind): ModelFormValues[] {
   return models.filter(model => model.kind === kind)
+}
+
+/** 图像模型与多模态模型都使用图像生成格式，支持参考图与编辑能力 */
+export function hasImageCapabilities(kind: ModelKind): boolean {
+  return kind === ModelKind.IMAGE || kind === ModelKind.MULTIMODAL
 }
 
 /** 模型选择项文案：展示名（模型标识） */

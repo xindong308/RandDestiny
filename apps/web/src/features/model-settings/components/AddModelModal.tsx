@@ -34,6 +34,7 @@ import {
   apiFormatInfo,
   apiFormatLabel,
   apiFormatsOfKind,
+  hasImageCapabilities,
   keyReuseFields,
   modelKindLabel,
   newModel,
@@ -297,7 +298,7 @@ function ModelFormModal({
                     <Input placeholder="wan-r2v" disabled={editing} />
                   </Form.Item>
 
-                  {draft.kind === ModelKind.IMAGE && (
+                  {hasImageCapabilities(draft.kind) && (
                     <>
                       <Form.Item
                         name="supportsReferenceImages"

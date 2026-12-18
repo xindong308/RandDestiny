@@ -11,7 +11,6 @@ import {
 } from '@knowframe/shared'
 import {
   buildClipRenderFields,
-  canRegenerateClip,
   canRetryClip,
   captionsLabel,
   changeClipModel,
@@ -55,6 +54,7 @@ const MODELS: VideoStudioMeta['models'] = {
   scriptModel: null,
   analysisModel: null,
   productViewModel: null,
+  shotReferenceModel: null,
   clipModels: CATALOG,
   defaultClipModel: 'wan-r2v',
   defaultClipResolution: '720P',
@@ -63,6 +63,7 @@ const MODELS: VideoStudioMeta['models'] = {
     'video-analysis': false,
     'product-views': false,
     'clip-generation': true,
+    'shot-reference-image': false,
   },
 }
 
@@ -79,12 +80,6 @@ const clip = (id: string, status: VideoClip['status'], createdAt: string): Video
   audio: false,
 })
 describe('镜头素材展示', () => {
-  it('只有明确结束的任务可重新生成', () => {
-    for (const status of ['unknown', 'submitting', 'running', 'generated', 'pending'] as const)
-      expect(canRegenerateClip(clip('a', status, '1'))).toBe(false)
-    expect(canRegenerateClip(clip('a', 'succeeded', '1'))).toBe(true)
-    expect(canRegenerateClip(clip('a', 'failed', '1'))).toBe(true)
-  })
   it('任意状态的分镜都显示一键重试入口', () => {
     for (const status of [
       'unknown',
@@ -184,16 +179,14 @@ describe('生成方式与引导方式', () => {
     expect(effectiveGuideMode('reference', false)).toBe('reference')
   })
 
-  it('渲染字段始终包含规格、方式与声音设置，不再发送 generateClips', () => {
+  it('渲染字段始终包含规格、方式与声音设置，不再发送 generateClips 与重做集合', () => {
     const input = {
-      regenerateClipIds: ['c1'],
       spec: SPEC,
       modes: MODES,
       audio: true,
       hasFirstFrame: true,
     }
     expect(buildClipRenderFields(input)).toEqual({
-      regenerateClipIds: ['c1'],
       clipResolution: '720P',
       clipModel: 'wan-r2v',
       clipSplitMode: 'single',
@@ -201,6 +194,7 @@ describe('生成方式与引导方式', () => {
       clipAudio: true,
     })
     expect(buildClipRenderFields(input)).not.toHaveProperty('captionsEnabled')
+    expect(buildClipRenderFields(input)).not.toHaveProperty('regenerateClipIds')
     expect(buildClipRenderFields({ ...input, hasFirstFrame: false }).clipGuideMode).toBe(
       'reference',
     )

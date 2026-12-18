@@ -94,6 +94,21 @@ describe('CloudImageGenAdapter', () => {
     }
   })
 
+  it('把厂商原始 JSON 错误转换为可读文案', async () => {
+    const raw = JSON.stringify({
+      request_id: 'req-1',
+      code: 'Arrearage',
+      message: 'Access denied, please make sure your account is in good standing.',
+    })
+    jest.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(raw, { status: 400 }))
+    const adapter = new CloudImageGenAdapter({ runtime: runtimeOf(configOf()) })
+
+    const error = await adapter.generateCharacterSheet(input).catch((e: unknown) => e)
+    expect((error as Error).message).toContain('账户欠费')
+    expect((error as Error).message).not.toContain('request_id')
+    expect((error as Error).message).not.toContain('Access denied')
+  })
+
   it('拒绝非 http/https 的图片结果', async () => {
     jest
       .spyOn(globalThis, 'fetch')

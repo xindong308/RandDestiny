@@ -68,12 +68,15 @@ describe('planClipInputs 逐镜头', () => {
     expect(planned[1]?.input.durationSec).toBe(3)
   })
 
-  it('逐镜头模式：镜头有分镜参考图时作为该段首帧，优先于任务级首帧/参考图；整段模式不受影响', () => {
+  it('逐镜头模式：镜头有分镜首帧时作为该段首帧，优先于任务级首帧/参考图；整段模式不受影响', () => {
     const shotRefs = refOf('shot-ref')
     const planned = planClipInputs({
       ...base,
       guideMode: VideoClipGuideMode.FIRST_FRAME,
-      assets: { ...assets, shotReferences: { 0: shotRefs } },
+      assets: {
+        ...assets,
+        shotImages: { 0: { firstFrame: shotRefs, references: [] } },
+      },
     })
     expect(planned[0]?.input).toMatchObject({ firstFrame: shotRefs })
     expect(planned[0]?.input).not.toHaveProperty('references')
@@ -84,7 +87,10 @@ describe('planClipInputs 逐镜头', () => {
     const whole = planClipInputs({
       ...base,
       splitMode: VideoClipSplitMode.SINGLE,
-      assets: { ...assets, shotReferences: { 0: shotRefs } },
+      assets: {
+        ...assets,
+        shotImages: { 0: { firstFrame: shotRefs, references: [] } },
+      },
     })
     expect(whole[0]?.input).not.toHaveProperty('firstFrame')
     expect(whole[0]?.input.references).toEqual([
@@ -93,6 +99,23 @@ describe('planClipInputs 逐镜头', () => {
       chenView,
       ...assets.references,
     ])
+  })
+
+  it('逐镜头模式：镜头只有分镜参考图（无首帧）时并入该段补充参考图，与任务级参考图一起按上限收敛', () => {
+    const shotRefs = [refOf('shot-ref-a'), refOf('shot-ref-b')]
+    const planned = planClipInputs({
+      ...base,
+      assets: {
+        characterViews: assets.characterViews,
+        references: assets.references,
+        shotImages: { 1: { references: shotRefs } },
+      },
+    })
+    // 第 0 段没有分镜参考图，仍带角色设定图与任务级参考图
+    expect(planned[0]?.input.references).toEqual([linView, ...assets.references])
+    // 第 1 段把分镜参考图追加在任务级参考图之后
+    expect(planned[1]?.input.references).toEqual([chenView, ...assets.references, ...shotRefs])
+    expect(planned[1]?.input.description).toContain('补充参考图')
   })
 
   it('出场角色未标注的镜头带全部角色设定图；标注的角色没有设定图时跳过该名', () => {

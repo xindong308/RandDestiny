@@ -14,6 +14,7 @@ import {
   apiFormatsOfKind,
   buildUpdateRequest,
   findFormProblem,
+  hasImageCapabilities,
   keyReuseFields,
   modelsOfKind,
   newModel,
@@ -150,6 +151,15 @@ describe('newModel', () => {
       supportsReferenceImages: true,
     })
     expect(newModel(ModelKind.LLM).endpoint).toContain('https://')
+  })
+})
+
+describe('hasImageCapabilities', () => {
+  it('图像与多模态类型支持参考图/编辑能力，视频与文本不支持', () => {
+    expect(hasImageCapabilities(ModelKind.IMAGE)).toBe(true)
+    expect(hasImageCapabilities(ModelKind.MULTIMODAL)).toBe(true)
+    expect(hasImageCapabilities(ModelKind.VIDEO)).toBe(false)
+    expect(hasImageCapabilities(ModelKind.LLM)).toBe(false)
   })
 })
 

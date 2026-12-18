@@ -57,6 +57,7 @@ const recordOf = (overrides: Partial<ModelSettingsRecord> = {}): ModelSettingsRe
       [ModelSettingCapability.VIDEO_SCRIPT]: 'gpt-4o-mini',
       [ModelSettingCapability.PRODUCT_VIEWS]: 'gpt-image-1',
       [ModelSettingCapability.CLIP_GENERATION]: 'wan-r2v',
+      [ModelSettingCapability.SHOT_REFERENCE_IMAGE]: 'gpt-image-1',
     },
   },
   modelKeys: { 'gpt-4o-mini': 'sk-test', 'gpt-image-1': 'sk-image', 'wan-r2v': 'sk-video' },
@@ -194,6 +195,7 @@ describe('ModelRuntimeConfig', () => {
     })
     expect(summary.analysisModel).toBeNull()
     expect(summary.productViewModel).toMatchObject({ id: 'gpt-image-1' })
+    expect(summary.shotReferenceModel).toMatchObject({ id: 'gpt-image-1' })
     expect(summary.clipModels).toHaveLength(1)
     expect(summary.defaultClipModel).toBe('wan-r2v')
     expect(summary.configured).toMatchObject({
@@ -201,6 +203,16 @@ describe('ModelRuntimeConfig', () => {
       [ModelSettingCapability.VIDEO_ANALYSIS]: false,
       [ModelSettingCapability.PRODUCT_VIEWS]: true,
       [ModelSettingCapability.CLIP_GENERATION]: true,
+      [ModelSettingCapability.SHOT_REFERENCE_IMAGE]: true,
     })
+  })
+
+  it('未配置分镜参考图模型时提示图像模型而非多模态', async () => {
+    const record = recordOf()
+    record.settings.defaults[ModelSettingCapability.SHOT_REFERENCE_IMAGE] = null
+    const { runtime } = runtimeOf(record)
+    const error = await runtime.shotReferenceViewModel().catch((failure: unknown) => failure)
+    expect((error as { message: string }).message).toContain('图像模型')
+    expect((error as { message: string }).message).not.toContain('多模态')
   })
 })

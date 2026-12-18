@@ -40,7 +40,9 @@ describe('ReferenceImageService', () => {
     )
     const row = [...images.rows.values()][0]!
     expect(await storage.get(row.storageKey)).toEqual(PNG_BYTES)
-    expect(row.storageKey).toBe(`video-studio/references/${generation.id}/${row.id}.png`)
+    expect(row.storageKey).toBe(
+      `video-studio/generations/${generation.id}/references/reference/${row.id}.png`,
+    )
     expect(second.references[0]?.imageUrl).toBe(
       `/api/v1/video-generations/${generation.id}/reference-images/${row.id}/image`,
     )
@@ -93,7 +95,9 @@ describe('ReferenceImageService', () => {
     expect(rows).toHaveLength(1)
     expect(rows[0]?.id).toBe(replaced.firstFrame?.id)
     expect(
-      await storage.get(`video-studio/references/${generation.id}/${first.firstFrame?.id}.png`),
+      await storage.get(
+        `video-studio/generations/${generation.id}/references/first-frame/${first.firstFrame?.id}.png`,
+      ),
     ).toEqual(PNG_BYTES)
   })
 
@@ -102,9 +106,11 @@ describe('ReferenceImageService', () => {
     const imageId = set.references[0]!.id
     const after = await service.remove(generation.id, imageId)
     expect(after.references).toHaveLength(0)
-    expect(await storage.get(`video-studio/references/${generation.id}/${imageId}.png`)).toEqual(
-      PNG_BYTES,
-    )
+    expect(
+      await storage.get(
+        `video-studio/generations/${generation.id}/references/reference/${imageId}.png`,
+      ),
+    ).toEqual(PNG_BYTES)
     await expect(service.remove(generation.id, imageId)).rejects.toMatchObject({
       errorCode: ErrorCode.NOT_FOUND,
     })
@@ -120,7 +126,7 @@ describe('ReferenceImageService', () => {
     const withFrame = await service.loadForRender(generation)
     expect(withFrame.references).toHaveLength(1)
     expect(withFrame.references[0]).toEqual({
-      key: expect.stringContaining(`video-studio/references/${generation.id}/`),
+      key: expect.stringContaining(`video-studio/generations/${generation.id}/references/`),
       sha256: sha256(PNG_BYTES),
       extension: 'png',
     })

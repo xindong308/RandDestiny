@@ -64,7 +64,7 @@ describe('ProductViewService', () => {
       engine: 'mock',
       error: null,
     })
-    row.storageKey = `video-studio/generations/${generationId}/views/${row.id}.png`
+    row.storageKey = `video-studio/generations/${generationId}/characters/${row.id}.png`
     await storage.put({ key: row.storageKey, body: bytes, contentType: 'image/png' })
     return row
   }
@@ -368,7 +368,7 @@ describe('ProductViewService', () => {
         status: ProductViewStatus.SUCCEEDED,
         imageUrl: expect.stringContaining(`/product-views/items/${uploaded?.id}/image`),
       })
-      const key = `video-studio/generations/${generation.id}/views/${uploaded?.id}.png`
+      const key = `video-studio/generations/${generation.id}/characters/${uploaded?.id}.png`
       expect(await storage.get(key)).toEqual(PNG_BYTES)
       expect(views.rows.get(uploaded?.id ?? '')).toMatchObject({
         view: 'sheet',

@@ -3,6 +3,7 @@
  * @description 封装生成任务下逐镜头分镜参考图（参考图/首帧）的查询（生成中自动轮询）、人工上传、AI 生成与删除请求；变更成功后用返回的最新数组更新缓存。
  */
 import {
+  type ShotReferenceRole,
   type VideoShotReferenceList,
   VideoShotReferenceListSchema,
 } from '@knowframe/shared'
@@ -45,14 +46,15 @@ function useShotReferenceMutation<V>(
 
 export function useUploadShotReference() {
   return useShotReferenceMutation(
-    ({ generationId, shotIndex, file }: {
+    ({ generationId, shotIndex, role, file }: {
       generationId: string
       shotIndex: number
+      role: ShotReferenceRole
       file: Blob
     }) =>
       request(`${path(generationId)}/${shotIndex}/image`, {
         method: 'POST',
-        body: buildShotReferenceUploadForm(file),
+        body: buildShotReferenceUploadForm(file, role),
         schema: VideoShotReferenceListSchema,
       }),
     variables => variables.generationId,
@@ -61,9 +63,14 @@ export function useUploadShotReference() {
 
 export function useGenerateShotReference() {
   return useShotReferenceMutation(
-    ({ generationId, shotIndex }: { generationId: string; shotIndex: number }) =>
+    ({ generationId, shotIndex, role }: {
+      generationId: string
+      shotIndex: number
+      role: ShotReferenceRole
+    }) =>
       request(`${path(generationId)}/${shotIndex}/generate`, {
         method: 'POST',
+        body: { role },
         schema: VideoShotReferenceListSchema,
       }),
     variables => variables.generationId,
@@ -72,8 +79,8 @@ export function useGenerateShotReference() {
 
 export function useDeleteShotReference() {
   return useShotReferenceMutation(
-    ({ generationId, shotIndex }: { generationId: string; shotIndex: number }) =>
-      request(`${path(generationId)}/${shotIndex}`, {
+    ({ generationId, referenceId }: { generationId: string; referenceId: string }) =>
+      request(`${path(generationId)}/${referenceId}`, {
         method: 'DELETE',
         schema: VideoShotReferenceListSchema,
       }),

@@ -35,7 +35,7 @@ const CAPABILITY_HINT: Record<ModelSettingCapability, string> = {
   [ModelSettingCapability.VIDEO_ANALYSIS]: '视频分析使用的文本模型',
   [ModelSettingCapability.PRODUCT_VIEWS]: '角色设定图使用的图像模型',
   [ModelSettingCapability.CLIP_GENERATION]: '镜头生成使用的视频模型',
-  [ModelSettingCapability.SHOT_REFERENCE_IMAGE]: '分镜参考图生成使用的多模态模型',
+  [ModelSettingCapability.SHOT_REFERENCE_IMAGE]: '分镜参考图生成使用的图像模型',
 }
 
 @Injectable()
@@ -138,10 +138,13 @@ export class ModelRuntimeConfig implements OnModuleInit, ModelRuntime {
     const analysis = this.defaultModelOf(record, ModelSettingCapability.VIDEO_ANALYSIS)
     const productView = this.defaultModelOf(record, ModelSettingCapability.PRODUCT_VIEWS)
     const clip = this.defaultModelOf(record, ModelSettingCapability.CLIP_GENERATION)
+    const shotReference = this.defaultModelOf(record, ModelSettingCapability.SHOT_REFERENCE_IMAGE)
     return {
       scriptModel: script?.kind === ModelKind.LLM ? this.briefOf(script) : null,
       analysisModel: analysis?.kind === ModelKind.LLM ? this.briefOf(analysis) : null,
       productViewModel: productView?.kind === ModelKind.IMAGE ? this.briefOf(productView) : null,
+      shotReferenceModel:
+        shotReference?.kind === ModelKind.IMAGE ? this.briefOf(shotReference) : null,
       clipModels: record.settings.models.flatMap(model =>
         model.kind === ModelKind.VIDEO ? [this.videoBriefOf(model)] : [],
       ),
@@ -157,6 +160,8 @@ export class ModelRuntimeConfig implements OnModuleInit, ModelRuntime {
           productView?.kind === ModelKind.IMAGE && Boolean(this.imageConfigOf(record, productView)),
         [ModelSettingCapability.CLIP_GENERATION]:
           clip?.kind === ModelKind.VIDEO && Boolean(this.videoConfigOf(record, clip)),
+        [ModelSettingCapability.SHOT_REFERENCE_IMAGE]:
+          shotReference?.kind === ModelKind.IMAGE && Boolean(this.imageConfigOf(record, shotReference)),
       },
     }
   }

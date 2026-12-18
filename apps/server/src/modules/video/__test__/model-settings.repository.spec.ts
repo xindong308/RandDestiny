@@ -121,4 +121,50 @@ describe('ModelSettingsRepository', () => {
     expect(record.settings.models).toEqual([])
     expect(record).toMatchObject({ version: 4, modelKeys: {} })
   })
+
+  it('旧多模态条目迁移为图像生成格式且不回退空配置', async () => {
+    rows.seed({
+      id: MODEL_SETTINGS_ID,
+      payload: {
+        models: [
+          {
+            id: 'gpt-4o-mini',
+            label: 'GPT-4o mini',
+            kind: 'llm',
+            model: 'gpt-4o-mini',
+            apiFormat: 'openai-chat-completions',
+            endpoint: 'https://api.openai.com/v1/chat/completions',
+            endpointMode: 'full',
+          },
+          {
+            id: 'qwen-vl',
+            label: '旧多模态',
+            kind: 'multimodal',
+            model: 'qwen-vl-max',
+            apiFormat: 'openai-chat-completions',
+            endpoint: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+            endpointMode: 'base',
+          },
+        ],
+        defaults: {
+          'video-script': 'gpt-4o-mini',
+          'video-analysis': null,
+          'product-views': null,
+          'clip-generation': null,
+          'shot-reference-image': null,
+          clipResolution: '720P',
+        },
+      } as never,
+      version: 5,
+    })
+    const record = await repository.load()
+    expect(record.settings.models.map(model => model.id)).toEqual(['gpt-4o-mini', 'qwen-vl'])
+    expect(record.settings.models.find(model => model.id === 'qwen-vl')).toMatchObject({
+      kind: 'multimodal',
+      apiFormat: 'dashscope-image',
+      supportsReferenceImages: true,
+      supportsEdit: true,
+      editModel: null,
+    })
+  })
 })

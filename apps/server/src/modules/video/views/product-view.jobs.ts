@@ -32,7 +32,7 @@ export function productViewJobId(generationId: string, round: number): string {
 }
 
 export function productViewStorageKey(generationId: string, itemId: string, ext: string): string {
-  return `video-studio/generations/${generationId}/views/${itemId}.${ext}`
+  return `video-studio/generations/${generationId}/characters/${itemId}.${ext}`
 }
 
 /** 剧情角色列表只需要名字，避免依赖完整实体 */

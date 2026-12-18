@@ -34,6 +34,16 @@ const UNFINISHED_STATUSES = Object.values(VideoClipStatus).filter(
   status => status !== VideoClipStatus.SUCCEEDED,
 )
 
+/** 分镜视频的存储 key：按生成任务与镜头序号（两位零填充）分目录，保证不同镜头隔离且目录可读 */
+export function clipVideoStorageKey(
+  generationId: string,
+  shotIndex: number,
+  clipId: string,
+): string {
+  const shotDir = `shot-${String(shotIndex + 1).padStart(2, '0')}`
+  return `video-studio/generations/${generationId}/clips/${shotDir}/${clipId}.mp4`
+}
+
 @Injectable()
 export class VideoClipJobService {
   constructor(
@@ -208,7 +218,7 @@ export class VideoClipJobService {
         )
         if (state.status === VideoClipStatus.GENERATED) {
           const video = await this.generator.getResult(request, externalId)
-          const storageKey = `video-studio/clips/${generation.id}/${clip.id}.mp4`
+          const storageKey = clipVideoStorageKey(generation.id, clip.shotIndex, clip.id)
           await this.storage.put({ key: storageKey, body: video, contentType: 'video/mp4' })
           await this.clips.update(
             { id: clip.id, status: In(UNFINISHED_STATUSES) },

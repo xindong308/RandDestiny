@@ -10,6 +10,8 @@ import {
   DEFAULT_MODEL_SETTINGS,
   ErrorCode,
   MODEL_SETTINGS_ID,
+  ModelApiFormat,
+  ModelKind,
   ModelSettingsSchema,
   type ModelCatalogEntry,
   type ModelSettings,
@@ -151,12 +153,27 @@ function normalizePayload(payload: unknown): unknown {
   const models = rawModels.flatMap(model => {
     if (!isRecord(model)) return []
     const { apiKey: _apiKey, ...rest } = model
-    return [rest]
+    return [normalizeModelEntry(rest)]
   })
   const defaults = isRecord(payload.defaults)
     ? { ...defaultModelSettings().defaults, ...payload.defaults }
     : defaultModelSettings().defaults
   return { models, defaults }
+}
+
+/** 旧版「多模态」条目用文本格式（openai-chat-completions）且缺少图像能力字段，读取时迁移为图像生成格式，避免整份设置回退空配置 */
+function normalizeModelEntry(model: Record<string, unknown>): Record<string, unknown> {
+  if (model.kind !== ModelKind.MULTIMODAL) return model
+  const legacy =
+    model.apiFormat !== ModelApiFormat.DASHSCOPE_IMAGE || !('supportsReferenceImages' in model)
+  if (!legacy) return model
+  return {
+    ...model,
+    apiFormat: ModelApiFormat.DASHSCOPE_IMAGE,
+    supportsReferenceImages: model.supportsReferenceImages ?? true,
+    supportsEdit: model.supportsEdit ?? true,
+    editModel: model.editModel ?? null,
+  }
 }
 
 /** 读取每个条目保存的明文密钥；只保留字符串且有内容的值 */

@@ -494,11 +494,13 @@ export const StudioVideoModelBriefSchema = StudioModelBriefSchema.extend({
 })
 export type StudioVideoModelBrief = z.infer<typeof StudioVideoModelBriefSchema>
 
-/** 模型设置在运行信息中的摘要：四个环节的默认模型、视频模型目录与配置完整度 */
+/** 模型设置在运行信息中的摘要：五个环节的默认模型、视频模型目录与配置完整度 */
 export const VideoStudioModelSummarySchema = z.object({
   scriptModel: StudioModelBriefSchema.nullable(),
   analysisModel: StudioModelBriefSchema.nullable(),
   productViewModel: StudioModelBriefSchema.nullable(),
+  /** 分镜参考图生成的默认图像模型；未配置时为 null */
+  shotReferenceModel: StudioModelBriefSchema.nullable(),
   /** 视频模型目录，含每个模型支持的能力 */
   clipModels: z.array(StudioVideoModelBriefSchema),
   defaultClipModel: VideoClipModelIdSchema.nullable(),
@@ -508,6 +510,7 @@ export const VideoStudioModelSummarySchema = z.object({
     [ModelSettingCapability.VIDEO_ANALYSIS]: z.boolean(),
     [ModelSettingCapability.PRODUCT_VIEWS]: z.boolean(),
     [ModelSettingCapability.CLIP_GENERATION]: z.boolean(),
+    [ModelSettingCapability.SHOT_REFERENCE_IMAGE]: z.boolean(),
   }),
 })
 export type VideoStudioModelSummary = z.infer<typeof VideoStudioModelSummarySchema>

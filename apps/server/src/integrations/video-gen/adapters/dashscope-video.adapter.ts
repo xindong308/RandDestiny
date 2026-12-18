@@ -7,6 +7,7 @@ import { z } from 'zod'
 import { ModelApiFormat, VideoClipResolution, VideoClipStatus } from '@knowframe/shared'
 import { describeNetworkError, IntegrationError } from '../../integration.error'
 import { modelApiRoot, modelRequestUrl } from '../../model-endpoint'
+import { describeProviderError } from '../../provider-error'
 import { VideoGenSubmissionRejectedError } from '../video-gen.error'
 import type { EngineInfo } from '../../integration.types'
 import type { ModelRuntime } from '../../model-runtime.port'
@@ -277,9 +278,13 @@ export class DashScopeVideoAdapter implements VideoGenPort {
       )
     }
     if (!response.ok) {
-      const detail = (await response.text().catch(() => '')).slice(0, 200)
+      const rawBody = await response.text().catch(() => '')
       const retryable = response.status === 408 || response.status === 429 || response.status >= 500
-      throw new IntegrationError(CAPABILITY, `DashScope 返回 HTTP ${response.status}：${detail}`, retryable)
+      throw new IntegrationError(
+        CAPABILITY,
+        `阿里云百炼视频生成失败：${describeProviderError(response.status, rawBody)}`,
+        retryable,
+      )
     }
     try {
       return await response.json()

@@ -1,8 +1,9 @@
 /**
  * @file 镜头生成选项与进度
- * @description 从模型设置目录选择镜头模型，并按所选模型过滤画质；同时选择生成方式、引导方式与素材原声，展示生成进度、逐镜头分镜参考图（可批量 AI 生成）、付费重做与「确认未生成」入口；「再次计费」与「重新生成」可用性与主生成按钮一致，不依赖生成前审核。
+ * @description 从模型设置目录选择镜头模型，并按所选模型过滤画质；同时选择生成方式、引导方式与素材原声，展示生成进度、逐镜头分镜参考图（可批量 AI 生成）与「确认未生成」入口；「重新生成」可用性与主生成按钮一致，不依赖生成前审核。
  */
 import {
+  ShotReferenceRole,
   VideoClipSplitMode,
   type VideoClip,
   type VideoClipResolution,
@@ -32,9 +33,8 @@ interface Props {
   /** 模型设置摘要；镜头模型与可选画质来自其中的目录 */
   models: VideoStudioMeta['models'] | undefined
   disabled: boolean
-  /** 当前内容能否生成（设定图已确认、草稿合法、引擎已配置）；决定再次计费与重新生成入口是否可用 */
+  /** 当前内容能否生成（设定图已确认、草稿合法、引擎已配置）；决定重新生成入口是否可用 */
   canGenerate: boolean
-  selected: string[]
   spec: ClipSpec
   modes: ClipModes
   audio: boolean
@@ -42,14 +42,12 @@ interface Props {
   onSpecChange: (spec: ClipSpec) => void
   onModesChange: (modes: ClipModes) => void
   onAudioChange: (audio: boolean) => void
-  onSelectionChange: (ids: string[]) => void
   onRetry: (clip: VideoClip) => void
 }
 
 export function ClipGenerationOptions(props: Props): React.JSX.Element {
-  const { generation, available, models, selected, spec, modes, audio, hasFirstFrame, canGenerate } =
-    props
-  const { onSelectionChange, onSpecChange, onModesChange, onAudioChange, onRetry } = props
+  const { generation, available, models, spec, modes, audio, hasFirstFrame, canGenerate } = props
+  const { onSpecChange, onModesChange, onAudioChange, onRetry } = props
   const disabled = props.disabled || !available
   const catalog = models?.clipModels
   const { data, isLoading, error } = useVideoClips(
@@ -66,7 +64,11 @@ export function ClipGenerationOptions(props: Props): React.JSX.Element {
   const handleGenerateAllShotReferences = async (): Promise<void> => {
     try {
       for (let shotIndex = 0; shotIndex < generation.shots.length; shotIndex += 1) {
-        await generateShotReference.mutateAsync({ generationId: generation.id, shotIndex })
+        await generateShotReference.mutateAsync({
+          generationId: generation.id,
+          shotIndex,
+          role: ShotReferenceRole.REFERENCE,
+        })
       }
       message.success('已提交所有分镜参考图生成')
     } catch (failure) {
@@ -139,10 +141,10 @@ export function ClipGenerationOptions(props: Props): React.JSX.Element {
             loading={generateShotReference.isPending}
             onClick={() => void handleGenerateAllShotReferences()}
           >
-            批量 AI 生成参考图
+            可选：批量 AI 生成参考图
           </Button>
           <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            为当前脚本的每个分镜生成一张参考图/首帧
+            可选：为每个分镜生成一张参考图，不生成也不影响镜头生成
           </Typography.Text>
         </Flex>
       )}
@@ -165,9 +167,7 @@ export function ClipGenerationOptions(props: Props): React.JSX.Element {
           perShot={perShot}
           referenceDisabled={props.disabled}
           models={catalog}
-          selected={selected}
-          selectionDisabled={disabled || !canGenerate}
-          onSelectionChange={onSelectionChange}
+          retryDisabled={disabled || !canGenerate}
           onRetry={onRetry}
           onAbandon={clip => void handleAbandon(clip)}
           abandoningId={abandon.isPending ? abandon.variables : undefined}

@@ -1,12 +1,11 @@
 /**
  * @file 镜头素材进度表
- * @description 按镜头列出最新一次生成的素材（整段一次生成的素材显示为“整段”）：状态与失败原因、规格、是否带原生声音（有声/静音）、片段预览、逐镜头分镜参考图/首帧（上传/AI 生成/预览/删除，仅逐镜头拆分时可用）、勾选再次付费重新生成、任意状态分镜单独重新生成，以及结果待核对素材的人工处置入口。表格支持按住 Shift 滚动滚轮做横向滚动。
+ * @description 按镜头列出最新一次生成的素材（整段一次生成的素材显示为“整段”）：状态、规格、是否带原生声音（有声/静音）、片段预览、逐镜头分镜参考图/首帧（上传/AI 生成/预览/删除，仅逐镜头拆分时可用）、任意状态分镜单独重新生成、结果待核对素材的人工处置入口，以及位于最后一列的失败原因。各列垂直居中、行高加大。表格支持按住 Shift 滚动滚轮做横向滚动。
  */
 import { type VideoClip, VideoClipStatus, type VideoShotReference } from '@knowframe/shared'
-import { Button, Checkbox, Flex, Popconfirm, Table, Tag, Typography } from 'antd'
+import { Button, Popconfirm, Table, Tag, Typography } from 'antd'
 import { useEffect, useRef } from 'react'
 import {
-  canRegenerateClip,
   canRetryClip,
   clipAudioLabel,
   type ClipModelCatalog,
@@ -15,7 +14,6 @@ import {
   formatClipSpec,
   latestClips,
 } from '../video-clips'
-import { shotReferenceOf } from '../shot-references'
 import { ShotReferenceCell } from './ShotReferenceCell'
 
 interface ClipProgressTableProps {
@@ -26,12 +24,10 @@ interface ClipProgressTableProps {
   perShot: boolean
   /** 参考图/首帧列是否禁止修改（生成或审核执行中） */
   referenceDisabled: boolean
+  /** 单个分镜「重新生成」是否禁用（表单禁用或当前内容不可生成） */
+  retryDisabled: boolean
   /** 模型设置目录，用于把模型标识显示为展示名；历史标识不在目录中时显示标识本身 */
   models?: ClipModelCatalog
-  selected: string[]
-  /** 不可勾选重新生成（表单禁用或视频生成服务未配置） */
-  selectionDisabled: boolean
-  onSelectionChange: (ids: string[]) => void
   /** 单个分镜重新生成 */
   onRetry: (clip: VideoClip) => void
   /** 人工确认厂商侧没有产出；结果未知的素材只能这样解除阻塞 */
@@ -41,19 +37,8 @@ interface ClipProgressTableProps {
 }
 
 export function ClipProgressTable(props: ClipProgressTableProps): React.JSX.Element {
-  const {
-    clips,
-    shotReferences,
-    perShot,
-    referenceDisabled,
-    models,
-    selected,
-    selectionDisabled,
-    onSelectionChange,
-    onRetry,
-    onAbandon,
-    abandoningId,
-  } = props
+  const { clips, shotReferences, perShot, referenceDisabled, retryDisabled, models, onRetry, onAbandon, abandoningId } =
+    props
   const scrollRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -74,8 +59,8 @@ export function ClipProgressTable(props: ClipProgressTableProps): React.JSX.Elem
   return (
     <div ref={scrollRef}>
       <Table
-        size="small"
-        scroll={{ x: 1020 }}
+        size="middle"
+        scroll={{ x: 1120 }}
         rowKey="id"
         pagination={false}
         dataSource={latestClips(clips)}
@@ -84,35 +69,34 @@ export function ClipProgressTable(props: ClipProgressTableProps): React.JSX.Elem
             title: '镜头',
             dataIndex: 'shotIndex',
             width: 56,
+            align: 'center',
             render: (index: number) => clipShotLabel(index),
           },
           {
             title: '状态',
             key: 'status',
-            width: 150,
-            render: (_, clip) => (
-              <Flex vertical gap={4}>
-                <Tag>{CLIP_STATUS_LABELS[clip.status]}</Tag>
-                {clip.error && <Typography.Text type="danger">{clip.error}</Typography.Text>}
-              </Flex>
-            ),
+            width: 96,
+            align: 'center',
+            render: (_, clip) => <Tag>{CLIP_STATUS_LABELS[clip.status]}</Tag>,
           },
           {
             title: '规格',
             key: 'spec',
             width: 160,
+            align: 'center',
             render: (_, clip) => formatClipSpec(clip, models),
           },
           {
-            title: '参考图/首帧',
+            title: '参考图/首帧（可选）',
             key: 'shotReference',
-            width: 200,
+            width: 220,
+            align: 'center',
             render: (_, clip) =>
               perShot ? (
                 <ShotReferenceCell
                   generationId={clip.generationId}
                   shotIndex={clip.shotIndex}
-                  reference={shotReferenceOf(shotReferences, clip.shotIndex)}
+                  references={shotReferences}
                   disabled={referenceDisabled}
                 />
               ) : (
@@ -123,6 +107,7 @@ export function ClipProgressTable(props: ClipProgressTableProps): React.JSX.Elem
             title: '声音',
             key: 'audio',
             width: 72,
+            align: 'center',
             render: (_, clip) => (
               <Tag color={clip.audio ? 'blue' : 'default'}>{clipAudioLabel(clip.audio)}</Tag>
             ),
@@ -131,6 +116,7 @@ export function ClipProgressTable(props: ClipProgressTableProps): React.JSX.Elem
             title: '素材',
             key: 'preview',
             width: 88,
+            align: 'center',
             render: (_, clip) =>
               clip.mediaUrl ? (
                 <a href={clip.mediaUrl} target="_blank" rel="noreferrer">
@@ -141,32 +127,13 @@ export function ClipProgressTable(props: ClipProgressTableProps): React.JSX.Elem
               ),
           },
           {
-            title: '再次计费',
-            key: 'reselect',
-            width: 96,
-            render: (_, clip) => (
-              <Checkbox
-                checked={selected.includes(clip.id)}
-                disabled={selectionDisabled || !canRegenerateClip(clip)}
-                onChange={event =>
-                  onSelectionChange(
-                    event.target.checked
-                      ? [...selected, clip.id]
-                      : selected.filter(id => id !== clip.id),
-                  )
-                }
-              >
-                再次计费
-              </Checkbox>
-            ),
-          },
-          {
             title: '重新生成',
             key: 'retry',
             width: 88,
+            align: 'center',
             render: (_, clip) =>
               canRetryClip(clip) ? (
-                <Button size="small" disabled={selectionDisabled} onClick={() => onRetry(clip)}>
+                <Button size="small" disabled={retryDisabled} onClick={() => onRetry(clip)}>
                   重新生成
                 </Button>
               ) : (
@@ -177,6 +144,7 @@ export function ClipProgressTable(props: ClipProgressTableProps): React.JSX.Elem
             title: '处置',
             key: 'abandon',
             width: 104,
+            align: 'center',
             render: (_, clip) =>
               clip.status === VideoClipStatus.UNKNOWN ? (
                 <Popconfirm
@@ -193,6 +161,14 @@ export function ClipProgressTable(props: ClipProgressTableProps): React.JSX.Elem
               ) : (
                 '—'
               ),
+          },
+          {
+            title: '失败原因',
+            key: 'error',
+            width: 160,
+            align: 'center',
+            render: (_, clip) =>
+              clip.error ? <Typography.Text type="danger">{clip.error}</Typography.Text> : '—',
           },
         ]}
       />

@@ -145,7 +145,7 @@ describe('VideoStudioProcessor', () => {
       clipJobs as never,
       productViews as never,
       referenceImages as never,
-      { succeededShotReferences: jest.fn() } as never,
+      { succeededShotImages: jest.fn() } as never,
     )
     return new VideoStudioProcessor(jobService)
   }

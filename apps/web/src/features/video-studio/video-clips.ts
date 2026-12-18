@@ -127,10 +127,6 @@ export function formatClipSpec(
   return parts.length ? parts.join(' · ') : '—'
 }
 
-export function canRegenerateClip(clip: VideoClip): boolean {
-  return clip.status === VideoClipStatus.SUCCEEDED || clip.status === VideoClipStatus.FAILED
-}
-
 /** 任意状态的分镜都提供一键重新生成入口；能否提交由生成服务的可用状态另行控制 */
 export function canRetryClip(_clip: VideoClip): boolean {
   return true
@@ -197,8 +193,7 @@ export function effectiveGuideMode(
     : mode
 }
 
-export interface ClipRenderInput {
-  regenerateClipIds: string[]
+export interface ClipSettingsInput {
   spec: ClipSpec
   modes: ClipModes
   /** 镜头素材是否生成 HappyWan 原生声音 */
@@ -206,21 +201,20 @@ export interface ClipRenderInput {
   hasFirstFrame: boolean
 }
 
+/** 提交镜头生成时的运行输入：设置加上本次要重做（重新计费）的素材 id */
+export interface ClipRunInput extends ClipSettingsInput {
+  regenerateClipIds: string[]
+}
+
 /** 渲染请求中与镜头生成有关的字段；视频始终由镜头生成合成，规格、方式与声音设置都随请求发送 */
 export function buildClipRenderFields(
-  input: ClipRenderInput,
+  input: ClipSettingsInput,
 ): Pick<
   RenderVideoRequest,
-  | 'regenerateClipIds'
-  | 'clipResolution'
-  | 'clipModel'
-  | 'clipSplitMode'
-  | 'clipGuideMode'
-  | 'clipAudio'
+  'clipResolution' | 'clipModel' | 'clipSplitMode' | 'clipGuideMode' | 'clipAudio'
 > {
   const model = input.spec.model.trim()
   return {
-    regenerateClipIds: input.regenerateClipIds,
     clipResolution: input.spec.resolution,
     // 空串不是合法的模型标识，没有可用模型时不发送，由服务端沿用任务设置
     ...(model ? { clipModel: model } : {}),
@@ -250,12 +244,12 @@ export function describeClipEngine(audio: boolean): { title: string; description
     title: 'HappyWan 图生视频 · ' + (audio ? '含原生声音' : '静音'),
     description:
       (audio ? '生成与画面匹配的环境音和动作声音。' : '生成静音素材。') +
-      '首帧图只作用于第一段。新素材、勾选重做或更改规格及参考图的镜头按服务商规则计费。',
+      '首帧图只作用于第一段。新素材、重新生成或更改规格及参考图的镜头按服务商规则计费。',
   }
 }
 
 /** 提交镜头生成前的确认文案；模型名取自模型设置目录 */
-export function describeClipRun(input: ClipRenderInput, models?: ClipModelCatalog): string {
+export function describeClipRun(input: ClipRunInput, models?: ClipModelCatalog): string {
   const { spec, modes, regenerateClipIds, hasFirstFrame, audio } = input
   const guide = effectiveGuideMode(modes.guideMode, hasFirstFrame)
   return [

@@ -20,6 +20,7 @@ import {
   VIDEO_VISUAL_STYLE_PRESETS,
   VideoCreativeBasisSchema,
   VideoRatingSummaryQuerySchema,
+  VideoStudioModelSummarySchema,
 } from '../index'
 
 const RENDER_ID = '0b8f3c1e-2d4a-4c6b-9e8f-1a2b3c4d5e6f'
@@ -258,5 +259,41 @@ describe('VideoRatingSummaryQuerySchema', () => {
       until: '2026-01-01T00:00:00Z',
     })
     expect(result.success).toBe(false)
+  })
+})
+
+describe('VideoStudioModelSummarySchema', () => {
+  const base = {
+    scriptModel: null,
+    analysisModel: null,
+    productViewModel: null,
+    shotReferenceModel: null,
+    clipModels: [],
+    defaultClipModel: null,
+    defaultClipResolution: '720P',
+    configured: {
+      'video-script': true,
+      'video-analysis': false,
+      'product-views': true,
+      'clip-generation': false,
+      'shot-reference-image': true,
+    },
+  }
+
+  it('分镜参考图环节摘要与配置标记默认可为空且为必填字段', () => {
+    expect(VideoStudioModelSummarySchema.parse(base).shotReferenceModel).toBeNull()
+    expect(
+      VideoStudioModelSummarySchema.parse(base).configured['shot-reference-image'],
+    ).toBe(true)
+  })
+
+  it('缺少分镜参考图环节字段时校验失败', () => {
+    const { shotReferenceModel: _shot, ...withoutShot } = base
+    expect(VideoStudioModelSummarySchema.safeParse(withoutShot).success).toBe(false)
+    const { 'shot-reference-image': _flag, ...configuredWithoutShot } = base.configured
+    expect(
+      VideoStudioModelSummarySchema.safeParse({ ...base, configured: configuredWithoutShot })
+        .success,
+    ).toBe(false)
   })
 })

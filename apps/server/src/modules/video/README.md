@@ -62,11 +62,11 @@
 | `POST /video-generations/:id/reference-images` | multipart 上传图片（`image`）与 `role`（`first_frame` / `reference`），返回 201；首帧图替换已有的一张，参考图最多 6 张 |
 | `DELETE /video-generations/:id/reference-images/:imageId` | 删除一张首帧图或参考图（只删记录，存储中的图片保留） |
 | `GET /video-generations/:id/reference-images/:imageId/image` | 读取一张首帧图或参考图 |
-| `GET /video-generations/:id/shot-references` | 逐镜头分镜参考图列表（只返回已有记录的镜头） |
-| `POST /video-generations/:id/shot-references/:shotIndex/image` | multipart 上传图片（`image`）作为该镜头的参考图/首帧，覆盖同一镜头已有记录；整段生成不可用，返回 400 |
-| `POST /video-generations/:id/shot-references/:shotIndex/generate` | 用图像模型生成该镜头的参考图/首帧（异步，轮询列表状态）；整段生成不可用，返回 400 |
-| `GET /video-generations/:id/shot-references/:shotIndex/image` | 读取该镜头的参考图/首帧（签名跳转或流式返回） |
-| `DELETE /video-generations/:id/shot-references/:shotIndex` | 删除该镜头的参考图/首帧（同时删除存储中的图片） |
+| `GET /video-generations/:id/shot-references` | 逐镜头分镜参考图列表（只返回已有记录的镜头与图片，订单按镜头、角色、创建时间） |
+| `POST /video-generations/:id/shot-references/:shotIndex/image` | multipart 上传图片（`image`）与角色（`role` = `first_frame` / `reference`）作为该分镜的首帧/参考图；首帧最多 1 张、合计最多 3 张，超限返回 400；整段生成不可用，返回 400 |
+| `POST /video-generations/:id/shot-references/:shotIndex/generate` | 用图像模型生成该分镜的首帧/参考图（JSON `role`，异步，轮询列表状态）；首帧最多 1 张、合计最多 3 张，超限返回 400；整段生成不可用，返回 400 |
+| `GET /video-generations/:id/shot-references/:referenceId/image` | 读取该分镜的一张首帧/参考图（签名跳转或流式返回） |
+| `DELETE /video-generations/:id/shot-references/:referenceId` | 删除该分镜的一张首帧/参考图（同时删除存储中的图片） |
 | `GET /video-renders` | 成片列表（分页），附评分次数与最近评分时间 |
 | `POST /video-renders` | multipart 上传成片（MP4/MOV/WebM，写入系统临时目录，请求结束后删除）；已上传过相同内容时返回已有成片且 `created=false` |
 | `GET /video-renders/:id/media` | 播放成片：签名跳转或流式返回，支持单段 Range（200 完整、206 部分、416 无法满足） |
@@ -132,10 +132,10 @@ pending → scripting → scripted → rendering → clips_ready → composing �
 
 ### 分镜参考图
 
-- 逐镜头拆分生成时，每个分镜可以准备一张参考图/首帧（合一），作为该镜头的画面起点；整段一次生成不提供。
-- 来源两种：手工上传（`POST /video-generations/:id/shot-references/:shotIndex/image`）或图像模型生成（`POST /video-generations/:id/shot-references/:shotIndex/generate`，按提交时的分镜参考图图像模型执行）。生成输入包括该分镜的剧本画面与字幕、出场角色已确认设定图、上一分镜已生成的参考图，以及任务 `videoPrompt` 的画面风格。
-- 同一镜头只有一条记录，上传与 AI 生成都会覆盖，不保留历史；`round` 是版本号，`jobId = <generationId>-shotref-<shotIndex>-<round>`，防止并发覆盖与旧任务回写。删除会同时删除记录与存储图片，是不可恢复操作。
-- 渲染时 `clip-plan` 把每个已生成成功的镜头参考图作为该镜头的首帧快照（优先于全局首帧图/参考图）。
+- 逐镜头拆分生成时，每个分镜最多准备 3 张参考类图片：首帧（`role=first_frame`）最多 1 张、参考图（`role=reference`）若干，合计不超过 3 张，作为该镜头的画面引导；整段一次生成不提供。
+- 来源两种：手工上传（`POST /video-generations/:id/shot-references/:shotIndex/image`）或图像模型生成（`POST /video-generations/:id/shot-references/:shotIndex/generate`，按提交时的分镜参考图图像模型执行）。生成输入包括该分镜的剧本画面与字幕、出场角色已确认设定图、上一分镜已生成成功的首帧（画面衔接），以及任务 `videoPrompt` 的画面风格；按 `role` 微调提示词（首帧要求开头画面与该图一致，参考图要求提供画面细节与场景参考）。
+- 每张图一条记录、不互相覆盖、不保留覆盖历史；写入前服务端校验首帧 ≤ 1、每镜头总数 ≤ 3。`round` 是该镜头第几次提交生成的版本号，`jobId = <generationId>-shotref-<shotIndex>-<round>`；删除只删除该张图的记录与存储图片，是不可恢复操作。
+- 渲染时 `clip-plan` 把每个已生成成功的分镜首帧作为该段首帧（图生视频），分镜参考图作为该段补充参考图（与任务级参考图合并、仍受视频模型参考图上限收敛）；没有分镜首帧时仍按全局首帧/参考图与引导方式配图。
 
 ### 脚本初审与生成前审核
 
@@ -153,14 +153,17 @@ pending → scripting → scripted → rendering → clips_ready → composing �
 | 内容 | key |
 | --- | --- |
 | 参考图片（创建任务时上传） | `video-studio/generations/<generationId>/input.<ext>` |
-| 角色设定图 | `video-studio/generations/<generationId>/views/<itemId>.<ext>` |
-| 首帧图与参考图 | `video-studio/references/<generationId>/<imageId>.<ext>` |
+| 角色设定图 | `video-studio/generations/<generationId>/characters/<itemId>.<ext>` |
+| 首帧图（任务级） | `video-studio/generations/<generationId>/references/first-frame/<imageId>.<ext>` |
+| 参考图（任务级） | `video-studio/generations/<generationId>/references/reference/<imageId>.<ext>` |
 | 渲染成片 | `video-studio/renders/<generationId>/attempt-<n>.mp4` |
 | 上传的成片 | `video-studio/uploads/<sha256>.<ext>` |
-| 镜头素材 | `video-studio/clips/<generationId>/<clipId>.mp4` |
+| 镜头素材 | `video-studio/generations/<generationId>/clips/shot-<NN>/<clipId>.mp4` |
 | 补边后的镜头配图 | `video-studio/clip-inputs/<generationId>/<原图 sha256>.<ext>` |
-| 分镜参考图/首帧 | `video-studio/shots/<generationId>/<shotIndex>/reference.<ext>` |
+| 分镜参考图/首帧 | `video-studio/generations/<generationId>/shots/<shotIndex>/<role-dir>/<referenceId>.<ext>` |
 | 分析视频 | `video-analysis/<analysisId>/source.<ext>` |
+
+其中 `<NN>` 为 `shotIndex + 1` 的两位零填充；`<role-dir>` 为 `first-frame`（首帧）或 `reference`（参考图）。以上 key 仅对新写入的文件生效，历史文件保持原路径并可继续读取。
 
 ### 配置
 

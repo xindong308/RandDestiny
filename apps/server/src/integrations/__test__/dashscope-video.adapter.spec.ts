@@ -64,6 +64,23 @@ describe('DashScopeVideoAdapter', () => {
     )
   })
 
+  it('把厂商原始 JSON 错误转换为可读文案', async () => {
+    const raw = JSON.stringify({
+      request_id: 'req-1',
+      code: 'Arrearage',
+      message: 'Access denied, please make sure your account is in good standing.',
+    })
+    jest.spyOn(globalThis, 'fetch').mockImplementation(async () => new Response(raw, { status: 400 }))
+    const adapter = new DashScopeVideoAdapter({ runtime: runtimeOf(configOf()) })
+    const request = await adapter.prepare(input)
+
+    const error = await adapter.submit(request, 'request-1').catch((e: unknown) => e)
+    expect(error).toBeInstanceOf(VideoGenSubmissionRejectedError)
+    expect((error as Error).message).toContain('账户欠费')
+    expect((error as Error).message).not.toContain('request_id')
+    expect((error as Error).message).not.toContain('Access denied')
+  })
+
   it('创建任务返回 5xx 时保持可重试错误', async () => {
     jest
       .spyOn(globalThis, 'fetch')

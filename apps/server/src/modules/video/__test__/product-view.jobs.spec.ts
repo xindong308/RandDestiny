@@ -19,7 +19,7 @@ describe('product-view.jobs', () => {
   it('jobId 与存储 key 由生成任务 id、版本号与图片 id 确定', () => {
     expect(productViewJobId('gen-1', 3)).toBe('gen-1-views-3')
     expect(productViewStorageKey('gen-1', 'item-1', 'webp')).toBe(
-      'video-studio/generations/gen-1/views/item-1.webp',
+      'video-studio/generations/gen-1/characters/item-1.webp',
     )
   })
 

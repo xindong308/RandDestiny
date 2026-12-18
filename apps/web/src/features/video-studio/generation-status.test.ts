@@ -78,6 +78,7 @@ const META: VideoStudioMeta = {
     },
     analysisModel: null,
     productViewModel: null,
+    shotReferenceModel: null,
     clipModels: [
       {
         id: 'wan-r2v',
@@ -98,6 +99,7 @@ const META: VideoStudioMeta = {
       'video-analysis': false,
       'product-views': false,
       'clip-generation': true,
+      'shot-reference-image': false,
     },
   },
 }

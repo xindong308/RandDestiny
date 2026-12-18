@@ -1,12 +1,12 @@
 /**
  * @file 分镜参考图生成执行服务
- * @description 执行 video-shot-reference 队列任务：只处理该镜头版本号仍与任务一致的生成任务，过期任务把本轮未完成项标记失败后跳过；读取当前分镜画面与字幕、出场角色的已确认设定图（只确定长相与服装）、上一分镜已生成成功的参考图（画面衔接）与任务视频风格提示词，调用云端图像模型生成一张分镜参考图/首帧，校验后写入存储并用条件更新登记为成功。生成失败标记失败并把错误抛给队列重试。
+ * @description 执行 video-shot-reference 队列任务：只处理目标分镜参考图记录仍处于排队/生成中的任务，任务丢失或记录已被删除时跳过；读取当前分镜画面与字幕、出场角色的已确认设定图（只确定长相与服装）、上一分镜已生成成功的首帧（画面衔接）与任务视频风格提示词，按 role 微调提示词后调用云端图像模型生成一张分镜首帧/参考图，校验后写入存储并登记为成功。生成失败标记失败并把错误抛给队列重试。
  */
 import { Inject, Injectable, Logger } from '@nestjs/common'
 import { ConfigService } from '@nestjs/config'
 import { InjectRepository } from '@nestjs/typeorm'
 import { In, Repository } from 'typeorm'
-import { ProductViewStatus, ShotReferenceStatus } from '@knowframe/shared'
+import { ProductViewStatus, ShotReferenceRole, ShotReferenceStatus } from '@knowframe/shared'
 import type { Env } from '@configs/env.config'
 import { IMAGE_GEN_PORT, type ImageGenPort } from '@integrations/image-gen/image-gen.port'
 import type { ImageAsset } from '@integrations/integration.types'
@@ -25,6 +25,15 @@ import {
 } from './shot-reference.jobs'
 
 const UNFINISHED = In([ShotReferenceStatus.PENDING, ShotReferenceStatus.RUNNING])
+
+/** 按角色调整生成提示词：首帧要求开头画面与该图一致，参考图要求提供画面细节与场景参考 */
+export function shotReferencePrompt(role: ShotReferenceRole, shotDescription: string): string {
+  const lead =
+    role === ShotReferenceRole.FIRST_FRAME
+      ? '这是该镜头的首帧画面，视频开头画面需与该图一致。'
+      : '这是该镜头的参考图，用于提供画面细节与场景参考。'
+  return `${lead}\n${shotDescription}`
+}
 
 @Injectable()
 export class ShotReferenceJobService {
@@ -46,23 +55,18 @@ export class ShotReferenceJobService {
   }
 
   async run(data: ShotReferenceJobData, jobId: string): Promise<ShotReferenceJobResult> {
-    const { generationId, shotIndex, round } = data
+    const { generationId, shotIndex, referenceId, role } = data
     const skipped: ShotReferenceJobResult = { generationId, skipped: true }
     const generation = await this.generationRepository.findOne({ where: { id: generationId } })
     if (!generation) return skipped
-    if ((await this.latestRound(generationId, shotIndex)) > round) {
-      this.logger.warn({ msg: '跳过过期的分镜参考图任务', generationId, shotIndex, round })
-      await this.failUnfinished(generationId, shotIndex, round, '已被新的分镜参考图操作取代')
-      return skipped
-    }
     const shot = generation.shots[shotIndex]
     if (!shot) {
-      this.logger.warn({ msg: '镜头已不存在，跳过分镜参考图任务', generationId, shotIndex, round })
-      await this.failUnfinished(generationId, shotIndex, round, '镜头已不存在')
+      this.logger.warn({ msg: '镜头已不存在，跳过分镜参考图任务', generationId, shotIndex })
+      await this.failUnfinished(referenceId, '镜头已不存在')
       return skipped
     }
     const item = await this.referenceRepository.findOne({
-      where: { generationId, shotIndex, round, status: UNFINISHED },
+      where: { id: referenceId, generationId, status: UNFINISHED },
     })
     if (!item) return skipped
     await this.referenceRepository.update(
@@ -74,7 +78,10 @@ export class ShotReferenceJobService {
       const result = await this.imageGen.generateShotReference({
         idempotencyKey: jobId,
         ...(data.modelId ? { modelId: data.modelId } : {}),
-        shotDescription: [shot.visual.trim(), shot.caption.trim()].filter(Boolean).join('\n'),
+        shotDescription: shotReferencePrompt(
+          role,
+          [shot.visual.trim(), shot.caption.trim()].filter(Boolean).join('\n'),
+        ),
         characterSheets: await this.loadCharacterSheets(generation, shot.characterNames),
         previousReference: await this.loadPreviousReference(generationId, shotIndex),
         stylePrompt: generation.videoPrompt ?? undefined,
@@ -85,7 +92,8 @@ export class ShotReferenceJobService {
         msg: '分镜参考图生成完成',
         generationId,
         shotIndex,
-        round,
+        referenceId,
+        role,
         engine: result.engine,
         durationMs: result.durationMs,
       })
@@ -94,10 +102,11 @@ export class ShotReferenceJobService {
         msg: '分镜参考图生成失败',
         generationId,
         shotIndex,
-        round,
+        referenceId,
+        role,
         reason: toErrorMessage(error),
       })
-      await this.failUnfinished(generationId, shotIndex, round, toErrorMessage(error))
+      await this.failUnfinished(referenceId, toErrorMessage(error))
       throw error
     }
     return { generationId, skipped: false }
@@ -130,9 +139,8 @@ export class ShotReferenceJobService {
     const rows = await this.referenceRepository.find({
       where: { generationId, shotIndex: shotIndex - 1, status: ShotReferenceStatus.SUCCEEDED },
       order: { createdAt: 'DESC', id: 'DESC' },
-      take: 1,
     })
-    const previous = rows[0]
+    const previous = rows.find(row => row.role === ShotReferenceRole.FIRST_FRAME) ?? rows[0]
     return previous?.storageKey ? readStoredImage(this.storage, previous.storageKey) : undefined
   }
 
@@ -152,7 +160,13 @@ export class ShotReferenceJobService {
       )
       return
     }
-    const storageKey = shotReferenceStorageKey(item.generationId, item.shotIndex, sniffed.extension)
+    const storageKey = shotReferenceStorageKey(
+      item.generationId,
+      item.shotIndex,
+      item.role,
+      item.id,
+      sniffed.extension,
+    )
     await this.storage.put({ key: storageKey, body: image.bytes, contentType: sniffed.contentType })
     await this.referenceRepository.update(
       { id: item.id, status: UNFINISHED },
@@ -167,27 +181,16 @@ export class ShotReferenceJobService {
     )
   }
 
-  private async latestRound(generationId: string, shotIndex: number): Promise<number> {
-    const rows = await this.referenceRepository.find({ where: { generationId, shotIndex } })
-    return rows.reduce((max, row) => Math.max(max, row.round ?? 0), 0)
-  }
-
-  private async failUnfinished(
-    generationId: string,
-    shotIndex: number,
-    round: number,
-    error: string,
-  ): Promise<void> {
+  private async failUnfinished(referenceId: string, error: string): Promise<void> {
     try {
       await this.referenceRepository.update(
-        { generationId, shotIndex, round, status: UNFINISHED },
+        { id: referenceId, status: UNFINISHED },
         { status: ShotReferenceStatus.FAILED, error },
       )
     } catch (bookkeeping) {
       this.logger.error({
         msg: '记录分镜参考图失败状态时出错',
-        generationId,
-        shotIndex,
+        referenceId,
         reason: toErrorMessage(bookkeeping),
       })
     }

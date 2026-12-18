@@ -93,7 +93,7 @@ describe('ProductViewJobService', () => {
       timeoutMs: 5_000,
     })
     const row = views.rows.get(item.id)
-    const key = `video-studio/generations/${generation.id}/views/${item.id}.png`
+    const key = `video-studio/generations/${generation.id}/characters/${item.id}.png`
     expect(row).toMatchObject({
       status: ProductViewStatus.SUCCEEDED,
       storageKey: key,

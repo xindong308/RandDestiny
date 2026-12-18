@@ -65,7 +65,6 @@ export function GenerationEditor({
   const [shots, setShots] = useState(() => toShotDrafts(generation.shots, generation.durationSec))
   const { message, modal } = App.useApp()
   const [clipAudio, setClipAudio] = useState(generation.clipAudio)
-  const [regenerateClipIds, setRegenerateClipIds] = useState<string[]>([])
   const [clipSpec, setClipSpec] = useState(() => initialClipSpec(generation, models))
   const [clipModes, setClipModes] = useState(() => initialClipModes(generation))
   const { data: references, error: referencesError } = useReferenceImages(generation.id)
@@ -76,14 +75,13 @@ export function GenerationEditor({
     actions.disabled || review.isPending || render.isPending || generation.scriptReview.running
   const available = clipEngine === undefined ? undefined : clipEngine !== null
 
-  const clipInput = {
-    regenerateClipIds,
+  const clipSettings = {
     spec: clipSpec,
     modes: clipModes,
     audio: clipAudio,
     hasFirstFrame,
   }
-  const { regenerateClipIds: redo, ...settings } = buildClipRenderFields(clipInput)
+  const settings = buildClipRenderFields(clipSettings)
   const result = buildRenderRequest(draft, shots, generation.durationSec)
   const reviewBlocked = !viewsConfirmed
     ? '请先确认上方的角色设定图'
@@ -119,8 +117,8 @@ export function GenerationEditor({
 
   const handleRender = (retryIds?: string[]): void => {
     if (!renderable || !result.ok) return
-    const regenerateIds = retryIds ?? redo ?? []
-    const runInput = { ...clipInput, regenerateClipIds: regenerateIds }
+    const regenerateIds = retryIds ?? []
+    const runInput = { ...clipSettings, regenerateClipIds: regenerateIds }
     const submit = async (): Promise<void> => {
       try {
         await render.mutateAsync({
@@ -177,7 +175,6 @@ export function GenerationEditor({
         models={models}
         disabled={disabled}
         canGenerate={renderable}
-        selected={regenerateClipIds}
         spec={clipSpec}
         modes={clipModes}
         audio={clipAudio}
@@ -185,7 +182,6 @@ export function GenerationEditor({
         onSpecChange={setClipSpec}
         onModesChange={setClipModes}
         onAudioChange={setClipAudio}
-        onSelectionChange={setRegenerateClipIds}
         onRetry={retryClip}
       />
       <Divider />
