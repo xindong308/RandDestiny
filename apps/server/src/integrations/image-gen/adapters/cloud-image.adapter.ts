@@ -18,6 +18,8 @@ import type { ImageModelConfig, ModelRuntime } from '../../model-runtime.port'
 import type {
   GenerateCharacterSheetInput,
   GenerateCharacterSheetResult,
+  GenerateShotReferenceInput,
+  GenerateShotReferenceResult,
   ImageGenPort,
 } from '../image-gen.port'
 
@@ -170,6 +172,36 @@ export function buildCharacterSheetPrompt(input: GenerateCharacterSheetInput): s
   return lines.join('\n')
 }
 
+/** 分镜参考图提示词：把分镜画面与字幕、出场角色设定图、上一分镜参考图与任务风格合成一段可复用文本 */
+export function buildShotReferencePrompt(input: GenerateShotReferenceInput): string {
+  const lines = [
+    '生成一张短视频分镜的首帧参考图：画面内容严格以当前分镜描述为准，构图、光线与人物状态都为这一镜的关键帧画面服务。',
+    '',
+    '## 当前分镜',
+    input.shotDescription || '（无文字说明）',
+  ]
+  if (input.characterSheets.length > 0)
+    lines.push(
+      '',
+      '## 角色设定图',
+      '前几张图片是出场角色的设定图，只用来确定各角色的长相与服装；不要复刻设定图的排版、多视角布局或纯白背景。',
+    )
+  if (input.previousReference)
+    lines.push(
+      '',
+      '## 上一分镜参考图',
+      '最后一张图片是上一个分镜已生成的参考图，用来保持镜头衔接（同一场景、人物位置与光线连续），不是本镜头的最终画面。',
+    )
+  if (input.stylePrompt) lines.push('', '## 风格', input.stylePrompt)
+  lines.push(
+    '',
+    '## 要求',
+    '- 只输出一张图片，不要文字、字幕、水印或多余人物。',
+    '- 不要出现分镜编号、画框或标注。',
+  )
+  return lines.join('\n')
+}
+
 export class CloudImageGenAdapter implements ImageGenPort {
   readonly engine: EngineInfo = { id: 'cloud-image', label: '云端图像模型' }
   private readonly runtime: ModelRuntime
@@ -209,6 +241,49 @@ export class CloudImageGenAdapter implements ImageGenPort {
     const images = [input.productImage, input.previousSheet].filter((image): image is ImageAsset =>
       Boolean(image),
     )
+    const bytes =
+      config.apiFormat === ModelApiFormat.DASHSCOPE_IMAGE
+        ? await this.dashscopeGenerate(config, prompt, images, input.timeoutMs)
+        : await this.openAiGenerate(config, prompt, images, input.timeoutMs)
+    const sniffed = sniffImage(bytes)
+    if (!sniffed)
+      throw new IntegrationError(CAPABILITY, '云端图像模型返回的不是 PNG、JPEG 或 WebP 图片', false)
+    return {
+      image: { bytes, extension: sniffed.extension },
+      engine: `${config.label}:${config.model}`.slice(0, 64),
+      durationMs: Date.now() - startedAt,
+    }
+  }
+
+  async generateShotReference(
+    input: GenerateShotReferenceInput,
+  ): Promise<GenerateShotReferenceResult> {
+    const startedAt = Date.now()
+    const config = input.modelId
+      ? await this.runtime.shotReferenceViewModel(input.modelId)
+      : this.runtime.currentShotReferenceViewModel()
+    if (!config)
+      throw new IntegrationError(
+        CAPABILITY,
+        '尚未配置分镜参考图使用的云端图像模型或模型密钥，请先到模型设置中完成配置',
+        false,
+      )
+    if (
+      config.apiFormat !== ModelApiFormat.DASHSCOPE_IMAGE &&
+      config.apiFormat !== ModelApiFormat.OPENAI_IMAGES
+    )
+      throw new IntegrationError(
+        CAPABILITY,
+        `图像模型「${config.label}」的 API 格式不是图像接口，无法生成分镜参考图`,
+        false,
+      )
+    const images: ImageAsset[] = [
+      ...input.characterSheets,
+      ...(input.previousReference ? [input.previousReference] : []),
+    ]
+    if (images.length > 0 && !config.supportsReferenceImages)
+      throw new IntegrationError(CAPABILITY, `图像模型 ${config.label} 未声明支持参考图`, false)
+    const prompt = buildShotReferencePrompt(input)
     const bytes =
       config.apiFormat === ModelApiFormat.DASHSCOPE_IMAGE
         ? await this.dashscopeGenerate(config, prompt, images, input.timeoutMs)

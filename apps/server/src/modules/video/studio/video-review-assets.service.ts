@@ -8,7 +8,7 @@ import { z } from 'zod'
 import { VIDEO_MAX_IMAGE_BYTES, VIDEO_MAX_REFERENCE_IMAGES } from '@knowframe/shared'
 import type { Env } from '@configs/env.config'
 import { AGENT_PORT, AgentCapability, type AgentPort } from '@integrations/agent/agent.port'
-import { IntegrationError } from '@integrations/integration.error'
+import { describeNetworkError, IntegrationError } from '@integrations/integration.error'
 import type { ImageAsset } from '@integrations/integration.types'
 import { STORAGE_PORT, type StoragePort } from '@integrations/storage/storage.port'
 import { sha256 } from '@utils/hash.util'
@@ -85,10 +85,12 @@ export class VideoReviewAssetsService {
         timeoutMs: this.config.get('VIDEO_ANALYSIS_TIMEOUT_MS', { infer: true }),
       })
       .catch((error: unknown) => {
+        if (error instanceof IntegrationError) throw error
         throw new IntegrationError(
           'agent',
-          '素材画面分析失败，请稍后重新审核',
-          !(error instanceof IntegrationError) || error.retryable,
+          `素材画面分析失败：${describeNetworkError(error)}`,
+          true,
+          { cause: error },
         )
       })
     const parsed = schema.safeParse(result.output)

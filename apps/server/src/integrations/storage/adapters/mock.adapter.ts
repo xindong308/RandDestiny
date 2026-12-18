@@ -34,6 +34,10 @@ export class MockStorageAdapter implements StoragePort {
     return body ? { size: body.length } : null
   }
 
+  async delete(key: string): Promise<boolean> {
+    return this.objects.delete(key)
+  }
+
   async getStream(key: string, range?: StorageByteRange): Promise<Readable | null> {
     const body = this.objects.get(key)
     if (!body) return null

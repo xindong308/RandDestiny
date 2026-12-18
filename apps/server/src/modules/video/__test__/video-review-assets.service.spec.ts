@@ -1,6 +1,6 @@
 /**
  * @file 视频生成前素材核验测试
- * @description 验证真实图像按角色送审、模拟模式的证据边界，以及图片缺失、快照变化、超限与外部响应异常时不会产生错误审核依据。
+ * @description 验证真实图像按角色送审、模拟模式的证据边界，以及图片缺失、快照变化、超限与外部响应异常时不会产生错误审核依据；调用失败时透出底层具体原因。
  */
 import { VIDEO_MAX_IMAGE_BYTES, VIDEO_MAX_REFERENCE_IMAGES } from '@knowframe/shared'
 import type { AnalyzeVideoInput } from '@integrations/agent/agent.port'
@@ -105,7 +105,7 @@ describe('VideoReviewAssetsService', () => {
     expect(analyzeVideo).not.toHaveBeenCalled()
   })
 
-  it('未逐图返回、返回敏感位置或调用超时均不产生证据，异常不暴露请求参数', async () => {
+  it('未逐图返回、返回敏感位置均不产生证据；调用失败时透出底层原因', async () => {
     const { service, analyzeVideo } = await setup()
     analyzeVideo
       .mockResolvedValueOnce({
@@ -122,13 +122,51 @@ describe('VideoReviewAssetsService', () => {
         durationMs: 0,
       })
       .mockRejectedValueOnce(
-        new IntegrationError('agent', 'timeout: https://x.test/?Signature=test', true),
+        new IntegrationError('agent', '云端文本模型请求超时（12345ms）', true),
       )
     await expect(service.describe(generation, assets, 'id')).rejects.toThrow('分析结果不完整')
     await expect(service.describe(generation, assets, 'id')).rejects.toThrow('无关路径')
     await expect(service.describe(generation, assets, 'id')).rejects.toMatchObject({
-      message: '素材画面分析失败，请稍后重新审核',
+      message: '云端文本模型请求超时（12345ms）',
       retryable: true,
     })
+  })
+
+  it('素材画面分析失败时透出底层具体原因，不再统一替换为固定文案', async () => {
+    const { service, analyzeVideo } = await setup()
+    const cases: Array<{ error: IntegrationError; expected: string }> = [
+      {
+        error: new IntegrationError(
+          'agent',
+          '尚未配置该环节使用的云端文本模型或模型密钥，请先到模型设置中完成配置',
+          false,
+        ),
+        expected: '尚未配置该环节使用的云端文本模型或模型密钥',
+      },
+      {
+        error: new IntegrationError('agent', '云端文本模型请求超时（12345ms）', true),
+        expected: '云端文本模型请求超时',
+      },
+      {
+        error: new IntegrationError(
+          'agent',
+          '无法连接云端文本模型：连接被拒绝（ECONNREFUSED 127.0.0.1:9999）',
+          true,
+        ),
+        expected: '无法连接云端文本模型',
+      },
+      {
+        error: new IntegrationError(
+          'agent',
+          '云端文本模型响应结构不符合预期：expected content',
+          false,
+        ),
+        expected: '响应结构不符合预期',
+      },
+    ]
+    for (const { error, expected } of cases) {
+      analyzeVideo.mockRejectedValueOnce(error)
+      await expect(service.describe(generation, assets, 'id')).rejects.toThrow(expected)
+    }
   })
 })

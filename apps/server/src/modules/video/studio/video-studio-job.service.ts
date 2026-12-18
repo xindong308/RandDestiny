@@ -9,6 +9,7 @@ import { InjectRepository } from '@nestjs/typeorm'
 import { Repository } from 'typeorm'
 import {
   ScorecardSchema,
+  VideoClipSplitMode,
   VideoGenerationStatus,
   VideoRenderSource,
   type VideoRevisionRequest,
@@ -25,12 +26,13 @@ import { VideoRenderEntity } from '../entities/video-render.entity'
 import { BusinessException } from '@exceptions/business.exception'
 import { type ComposeClip, CLIP_COMPOSER, type ClipComposer } from '../compose/clip-composer'
 import { ReferenceImageService } from '../references/reference-image.service'
+import { ShotReferenceService } from '../clips/shot-reference.service'
 import { VideoEvent, type VideoScriptSettledEvent } from '../video.events'
 import { ProductViewService } from '../views/product-view.service'
 import { sniffImage } from './media.util'
 import { normalizeScriptDraft, UNTITLED_VIDEO } from './script-normalize'
 import { buildScriptPrompt, SCRIPT_JSON_SCHEMA } from './script-prompt'
-import { requireProductionReview, requireRevisionReview } from './production-review'
+import { requireRevisionReview } from './production-review'
 import { applyTargetedRevision, buildTargetedRevision } from './targeted-revision'
 import {
   RENDER_OPERATION,
@@ -67,6 +69,7 @@ export class VideoStudioJobService {
     private readonly clipJobs: VideoClipJobService,
     private readonly productViews: ProductViewService,
     private readonly referenceImages: ReferenceImageService,
+    private readonly shotReferences: ShotReferenceService,
   ) {
     this.scriptTimeoutMs = config.get('VIDEO_SCRIPT_TIMEOUT_MS', { infer: true })
   }
@@ -185,8 +188,17 @@ export class VideoStudioJobService {
   private async generateClips(generation: VideoGenerationEntity): Promise<ComposeClip[]> {
     const characterViews = await this.productViews.confirmedCharacterViews(generation)
     const { firstFrame, references } = await this.referenceImages.loadForRender(generation)
-    requireProductionReview(generation, { firstFrame, references })
-    return this.clipJobs.generate(generation, { characterViews, references, firstFrame })
+    const perShot =
+      (generation.clipSplitMode ?? VideoClipSplitMode.PER_SHOT) === VideoClipSplitMode.PER_SHOT
+    const shotReferences = perShot
+      ? await this.shotReferences.succeededShotReferences(generation)
+      : undefined
+    return this.clipJobs.generate(generation, {
+      characterViews,
+      references,
+      firstFrame,
+      ...(shotReferences ? { shotReferences } : {}),
+    })
   }
 
   async runRender(data: StudioRenderJobData, jobId: string): Promise<StudioJobResult> {

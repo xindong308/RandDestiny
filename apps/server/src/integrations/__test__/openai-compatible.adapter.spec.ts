@@ -29,6 +29,10 @@ const runtimeOf = (config: AgentModelConfig | null): ModelRuntime => ({
     throw new Error('本测试不涉及图像模型')
   },
   currentProductViewModel: () => null,
+  shotReferenceViewModel: async () => {
+    throw new Error('本测试不涉及图像模型')
+  },
+  currentShotReferenceViewModel: () => null,
   currentClipModel: () => null,
   currentVideoModel: () => null,
 })

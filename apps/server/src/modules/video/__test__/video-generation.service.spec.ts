@@ -1,6 +1,6 @@
 /**
  * @file 视频生成任务服务测试
- * @description 验证脚本、定向优化、素材提交与并发保护。只有当前版本已审核才可投递镜头，定向优化和独立剪辑不生成视频。
+ * @description 验证脚本、定向优化、素材提交与并发保护。镜头投递不再要求生成前审核（角色设定图确认仍是硬前置），定向优化和独立剪辑不生成视频。
  */
 import { Logger } from '@nestjs/common'
 import { EventEmitter2 } from '@nestjs/event-emitter'
@@ -120,6 +120,7 @@ describe('VideoGenerationService', () => {
         'video-analysis': null,
         'product-views': null,
         'clip-generation': 'wan-fast',
+        'shot-reference-image': null,
         clipResolution: '720P',
       },
     },
@@ -405,7 +406,7 @@ describe('VideoGenerationService', () => {
     expect(clipQueue.jobs).toHaveLength(0)
   })
 
-  it('可沿用上次审核意见继续优化其他项，只有复审后才恢复生成资格', async () => {
+  it('可沿用上次审核意见继续优化其他项，定向优化不生成镜头', async () => {
     const row = repository.seed(scripted)
     await reviewDraft(row)
     const review = row.scriptReviewScorecard!
@@ -413,7 +414,6 @@ describe('VideoGenerationService', () => {
     const updated = await service.get(row.id)
     expect(updated).toMatchObject({ productionReviewCurrent: false, revisedTarget: 'camera' })
     expect(updated.scriptReview.scorecard).not.toHaveProperty('revisedTarget')
-    await expect(service.render(row.id, {})).rejects.toThrow('Bot 审核')
     await service.revise(row.id, {
       target: 'script',
       attempt: row.attempt,
@@ -451,7 +451,6 @@ describe('VideoGenerationService', () => {
       { generationId: row.id, reviewAttempt: 1, production: true },
       expect.objectContaining({ jobId: `${row.id}-script-review-1`, attempts: 2 }),
     )
-    await expect(service.render(row.id, {}, true)).rejects.toThrow('Bot 审核')
     await expect(service.reviewProduction(row.id, { attempt: 2 })).rejects.toThrow('正在审核')
     expect(clipQueue.jobs).toHaveLength(0)
     await finishReview()
@@ -482,52 +481,40 @@ describe('VideoGenerationService', () => {
     expect(reviewQueue.jobs).toHaveLength(0)
   })
 
-  it('脚本初审、失败的生成前审核均不能代替当前素材审核', async () => {
+  it('未审核、仅脚本初审或生成前审核失败都不阻断渲染', async () => {
     jest.spyOn(Logger.prototype, 'error').mockImplementation()
+
     const row = repository.seed(scripted)
-    await service.requestScriptReview(row.id)
+    await expect(service.render(row.id, {})).resolves.toMatchObject({
+      status: VideoGenerationStatus.RENDERING,
+    })
+    expect(clipQueue.jobs).toHaveLength(1)
+
+    const initial = repository.seed(scripted)
+    await service.requestScriptReview(initial.id)
     await finishReview()
-    expect((await service.get(row.id)).productionReviewCurrent).toBe(false)
-    await expect(service.render(row.id, {})).rejects.toThrow('Bot 审核')
-    await service.reviewProduction(row.id, { attempt: 1 })
+    await expect(service.render(initial.id, {})).resolves.toMatchObject({
+      status: VideoGenerationStatus.RENDERING,
+    })
+
+    const failed = repository.seed(scripted)
+    await service.reviewProduction(failed.id, { attempt: 1 })
     await scriptReview.markFailed(
-      { generationId: row.id, reviewAttempt: 2, production: true },
+      { generationId: failed.id, reviewAttempt: 1, production: true },
       new Error('超时'),
     )
-    await expect(service.render(row.id, {}, true)).rejects.toThrow('Bot 审核')
-    expect(clipQueue.jobs).toHaveLength(0)
+    await expect(service.render(failed.id, {})).resolves.toMatchObject({
+      status: VideoGenerationStatus.RENDERING,
+    })
   })
 
-  it('审核后修改剧本、运镜、引导图或设定图，旧接口与镜头接口都不能绕过复审', async () => {
+  it('审核后修改剧本等内容不再阻断渲染', async () => {
     const row = repository.seed(scripted)
     await reviewDraft(row)
-    await expect(service.render(row.id, { script: '改稿' })).rejects.toThrow('Bot 审核')
-    await expect(
-      service.render(
-        row.id,
-        { shots: [{ startSec: 0, endSec: 10, visual: '环绕', caption: 'c' }] },
-        true,
-      ),
-    ).rejects.toThrow('Bot 审核')
-    await expect(service.render(row.id, { clipAudio: true })).rejects.toThrow('Bot 审核')
-    referenceImages.loadForRender.mockResolvedValue({ references: [{ sha256: 'a'.repeat(64) }] })
-    expect((await service.get(row.id)).productionReviewCurrent).toBe(false)
-    await expect(service.render(row.id, {}, true)).rejects.toThrow('Bot 审核')
-    referenceImages.loadForRender.mockResolvedValue({
-      references: [],
-      firstFrame: { sha256: 'b'.repeat(64) },
+    await expect(service.render(row.id, { script: '改稿' })).resolves.toMatchObject({
+      status: VideoGenerationStatus.RENDERING,
     })
-    await expect(service.render(row.id, {})).rejects.toThrow('Bot 审核')
-    referenceImages.loadForRender.mockResolvedValue({ references: [] })
-    const newViews = { 林小满: '44444444-4444-4444-8444-444444444444' }
-    await repository.update(
-      { id: row.id },
-      { productViewIds: newViews, productViewsConfirmedIds: newViews },
-    )
-    await expect(service.render(row.id, {})).rejects.toThrow('Bot 审核')
-    expect(clipQueue.jobs).toHaveLength(0)
-    expect(reviewQueue.jobs).toHaveLength(1)
-    expect(row.script).toBe('脚本')
+    expect(clipQueue.jobs).toHaveLength(1)
   })
 
   it('重新校验脚本：没有脚本、正在写新脚本或校验执行中时返回 INVALID_STATE', async () => {

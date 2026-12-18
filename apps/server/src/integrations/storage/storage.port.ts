@@ -35,6 +35,11 @@ export interface StoragePort {
   get(key: string): Promise<Buffer | null>
   /** 对象不存在时返回 null */
   stat(key: string): Promise<StorageObjectStat | null>
+  /**
+   * 删除一个对象；对象不存在时返回 false，存储层错误（连接、权限）抛 IntegrationError。
+   * 调用方需先确认对象不再被其他记录（如已提交的镜头请求快照）引用。
+   */
+  delete(key: string): Promise<boolean>
   /** 对象不存在时返回 null；不传 range 时读取完整对象 */
   getStream(key: string, range?: StorageByteRange): Promise<Readable | null>
   /**

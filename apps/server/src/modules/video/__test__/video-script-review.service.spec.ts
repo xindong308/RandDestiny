@@ -175,7 +175,7 @@ describe('VideoScriptReviewService', () => {
     ])
   })
 
-  it('生成前审核读图失败时抛错，重试耗尽后不触发脚本落定或自动改写', async () => {
+  it('生成前审核读图失败时抛错，重试耗尽后标记为失败并保留具体原因', async () => {
     const review = jest.spyOn(reviewer, 'review')
     const row = generations.seed(scripted())
     const data = { generationId: row.id, reviewAttempt: 1, production: true }
@@ -186,6 +186,7 @@ describe('VideoScriptReviewService', () => {
     expect(row.scriptReviewStatus).toBe(BotReviewStatus.RUNNING)
     await processor.onFailed(reviewJob(data, { attemptsMade: 2 }), failure)
     expect(row.scriptReviewStatus).toBe(BotReviewStatus.FAILED)
+    expect(row.scriptReviewError).toBe('无法读取图片')
     expect(row.scriptReviewScorecard).toBeNull()
     expect(review).not.toHaveBeenCalled()
     expect(studioQueue.jobs).toHaveLength(0)

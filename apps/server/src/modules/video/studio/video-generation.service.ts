@@ -43,11 +43,7 @@ import { ReferenceImageService } from '../references/reference-image.service'
 import { ModelRuntimeConfig } from '../settings/model-runtime-config.service'
 import { isProductViewsConfirmed } from '../views/product-view.jobs'
 import { sniffImage, type StoredMedia } from './media.util'
-import {
-  isProductionReviewed,
-  requireProductionReview,
-  requireRevisionReview,
-} from './production-review'
+import { isProductionReviewed, requireRevisionReview } from './production-review'
 import {
   normalizePublishCopyEdits,
   normalizeScriptEdits,
@@ -323,7 +319,6 @@ export class VideoGenerationService {
       await this.prepareDraft(id, edits, clipsOnly)
     const draft = { ...generation, ...patch, ...clipOptions }
     await this.clips.validateRender(draft, regenerateClipIds)
-    requireProductionReview(draft, await this.referenceImages.loadForRender(generation))
     await this.submit(
       generation,
       STUDIO_STEP.RENDER,

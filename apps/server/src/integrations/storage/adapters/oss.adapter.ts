@@ -37,6 +37,7 @@ export interface OssClient {
   get(key: string): Promise<unknown>
   getObjectMeta(key: string): Promise<unknown>
   getStream(key: string, options: { headers?: Record<string, string> }): Promise<unknown>
+  delete(key: string): Promise<unknown>
   signatureUrlV4(method: 'GET', expires: number, request: undefined, key: string): Promise<string>
 }
 
@@ -163,6 +164,18 @@ export class OssStorageAdapter implements StoragePort {
     } catch (error) {
       if (this.isMissing(error)) return null
       throw this.convertError(error, '读取')
+    }
+  }
+
+  async delete(key: string): Promise<boolean> {
+    const objectKey = this.objectKey(key)
+    try {
+      const raw = await this.client.delete(objectKey)
+      if (!ResponseSchema.safeParse(raw).success) throw this.invalidResponse()
+      return true
+    } catch (error) {
+      if (this.isMissing(error)) return false
+      throw this.convertError(error, '删除')
     }
   }
 

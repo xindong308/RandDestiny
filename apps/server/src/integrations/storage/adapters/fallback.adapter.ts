@@ -33,6 +33,14 @@ export class FallbackStorageAdapter implements StoragePort {
     return (await this.primary.stat(key)) ?? this.legacy.stat(key)
   }
 
+  async delete(key: string): Promise<boolean> {
+    const results = await Promise.all([
+      this.primary.delete(key).catch(() => false),
+      this.legacy.delete(key).catch(() => false),
+    ])
+    return results.some(Boolean)
+  }
+
   async getStream(key: string, range?: StorageByteRange): Promise<Readable | null> {
     return (await this.primary.getStream(key, range)) ?? this.legacy.getStream(key, range)
   }

@@ -32,6 +32,7 @@ describe('OSS 存储', () => {
       get: jest.fn(),
       getObjectMeta: jest.fn(),
       getStream: jest.fn(),
+      delete: jest.fn(),
       signatureUrlV4: jest.fn(),
     }
     storage = new OssStorageAdapter(options, client)

@@ -35,6 +35,7 @@ const CAPABILITY_HINT: Record<ModelSettingCapability, string> = {
   [ModelSettingCapability.VIDEO_ANALYSIS]: '视频分析使用的文本模型',
   [ModelSettingCapability.PRODUCT_VIEWS]: '角色设定图使用的图像模型',
   [ModelSettingCapability.CLIP_GENERATION]: '镜头生成使用的视频模型',
+  [ModelSettingCapability.SHOT_REFERENCE_IMAGE]: '分镜参考图生成使用的多模态模型',
 }
 
 @Injectable()
@@ -80,11 +81,25 @@ export class ModelRuntimeConfig implements OnModuleInit, ModelRuntime {
       const model = this.defaultModelOf(record, ModelSettingCapability.PRODUCT_VIEWS)
       if (!model || model.kind !== ModelKind.IMAGE)
         throw this.notConfigured(ModelSettingCapability.PRODUCT_VIEWS)
-      return this.requireImageConfig(record, model)
+      return this.requireImageConfig(record, model, ModelSettingCapability.PRODUCT_VIEWS)
     }
     const model = this.modelById(record, modelId)
     if (!model || model.kind !== ModelKind.IMAGE) throw this.productViewModelRemoved()
-    return this.requireImageConfig(record, model)
+    return this.requireImageConfig(record, model, ModelSettingCapability.PRODUCT_VIEWS)
+  }
+
+  /** 分镜参考图的图像模型：传模型标识时按标识取（提交时定格），标识已失效时报可读错误 */
+  async shotReferenceViewModel(modelId?: string | null): Promise<ImageModelConfig> {
+    const record = await this.record()
+    if (!modelId) {
+      const model = this.defaultModelOf(record, ModelSettingCapability.SHOT_REFERENCE_IMAGE)
+      if (!model || model.kind !== ModelKind.IMAGE)
+        throw this.notConfigured(ModelSettingCapability.SHOT_REFERENCE_IMAGE)
+      return this.requireImageConfig(record, model, ModelSettingCapability.SHOT_REFERENCE_IMAGE)
+    }
+    const model = this.modelById(record, modelId)
+    if (!model || model.kind !== ModelKind.IMAGE) throw this.shotReferenceViewModelRemoved()
+    return this.requireImageConfig(record, model, ModelSettingCapability.SHOT_REFERENCE_IMAGE)
   }
 
   /** 指定或默认的视频模型；模型不存在、条目缺密钥时抛出可读错误 */
@@ -160,6 +175,13 @@ export class ModelRuntimeConfig implements OnModuleInit, ModelRuntime {
     return model?.kind === ModelKind.IMAGE ? this.imageConfigOf(record, model) : null
   }
 
+  currentShotReferenceViewModel(): ImageModelConfig | null {
+    const record = this.peek()
+    if (!record) return null
+    const model = this.defaultModelOf(record, ModelSettingCapability.SHOT_REFERENCE_IMAGE)
+    return model?.kind === ModelKind.IMAGE ? this.imageConfigOf(record, model) : null
+  }
+
   currentClipModel(modelId: string | null): VideoModelConfig | null {
     const record = this.peek()
     if (!record) return null
@@ -232,10 +254,10 @@ export class ModelRuntimeConfig implements OnModuleInit, ModelRuntime {
   private requireImageConfig(
     record: ModelSettingsRecord,
     model: ModelCatalogEntry,
+    capability: ModelSettingCapability,
   ): ImageModelConfig {
     const config = this.imageConfigOf(record, model)
-    if (!config)
-      throw this.notConfigured(ModelSettingCapability.PRODUCT_VIEWS, this.missingKeyDetail(model))
+    if (!config) throw this.notConfigured(capability, this.missingKeyDetail(model))
     return config
   }
 
@@ -363,6 +385,15 @@ export class ModelRuntimeConfig implements OnModuleInit, ModelRuntime {
     return new BusinessException(
       ErrorCode.MODEL_NOT_CONFIGURED,
       '提交时的图像模型已被删除，请重新选择模型',
+      HttpStatus.BAD_REQUEST,
+    )
+  }
+
+  /** 任务提交时选定的分镜参考图模型已不在模型目录中或类型已变化 */
+  private shotReferenceViewModelRemoved(): BusinessException {
+    return new BusinessException(
+      ErrorCode.MODEL_NOT_CONFIGURED,
+      '提交时的分镜参考图模型已被删除，请重新选择模型',
       HttpStatus.BAD_REQUEST,
     )
   }

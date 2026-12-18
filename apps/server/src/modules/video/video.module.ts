@@ -37,10 +37,13 @@ import { VideoClipService } from './clips/video-clip.service'
 import { VideoClipsController } from './clips/video-clips.controller'
 import { VideoProductViewEntity } from './entities/video-product-view.entity'
 import { VideoReferenceImageEntity } from './entities/video-reference-image.entity'
+import { VideoShotReferenceEntity } from './entities/video-shot-reference.entity'
 import { ProductViewService } from './views/product-view.service'
 import { ProductViewsController } from './views/product-views.controller'
 import { ReferenceImageService } from './references/reference-image.service'
 import { ReferenceImagesController } from './references/reference-images.controller'
+import { ShotReferenceService } from './clips/shot-reference.service'
+import { ShotReferencesController } from './clips/shot-reference.controller'
 import { ModelSettingsModule } from './settings/model-settings.module'
 
 @Module({
@@ -50,6 +53,7 @@ import { ModelSettingsModule } from './settings/model-settings.module'
       VideoClipEntity,
       VideoProductViewEntity,
       VideoReferenceImageEntity,
+      VideoShotReferenceEntity,
       VideoRenderEntity,
       VideoRatingEntity,
       VideoAnalysisEntity,
@@ -62,6 +66,7 @@ import { ModelSettingsModule } from './settings/model-settings.module'
       { name: QueueName.VIDEO_PRODUCT_VIEWS },
       { name: QueueName.VIDEO_ANALYSIS },
       { name: QueueName.VIDEO_REVIEW },
+      { name: QueueName.VIDEO_SHOT_REFERENCE },
     ),
     StorageModule,
     VideoGenModule,
@@ -81,12 +86,14 @@ import { ModelSettingsModule } from './settings/model-settings.module'
     VideoRatingsController,
     VideoAnalysesController,
     VideoPublicationsController,
+    ShotReferencesController,
   ],
   providers: [
     MediaDeliveryService,
     VideoClipService,
     ProductViewService,
     ReferenceImageService,
+    ShotReferenceService,
     VideoGenerationService,
     VideoRatingService,
     VideoScriptReviewService,
@@ -99,6 +106,7 @@ import { ModelSettingsModule } from './settings/model-settings.module'
     VideoClipService,
     ProductViewService,
     ReferenceImageService,
+    ShotReferenceService,
     VideoGenerationService,
     VideoPublicationService,
     VideoAnalysisService,

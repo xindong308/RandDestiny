@@ -8,11 +8,22 @@ import type { EngineInfo } from '../../integration.types'
 import type {
   GenerateCharacterSheetInput,
   GenerateCharacterSheetResult,
+  GenerateShotReferenceInput,
+  GenerateShotReferenceResult,
   ImageGenPort,
 } from '../image-gen.port'
 
 function digestOf(text: string): string {
   return createHash('sha256').update(text).digest('hex').slice(0, 8)
+}
+
+function solidPng(width: number, height: number, value: string): Buffer {
+  const rgb = [0, 2, 4].map(offset => parseInt(value.slice(offset, offset + 2), 16)) as [
+    number,
+    number,
+    number,
+  ]
+  return encodeSolidPng(width, height, rgb)
 }
 
 export class MockImageGenAdapter implements ImageGenPort {
@@ -22,13 +33,21 @@ export class MockImageGenAdapter implements ImageGenPort {
     input: GenerateCharacterSheetInput,
   ): Promise<GenerateCharacterSheetResult> {
     const digest = digestOf(`${input.productDescription}|${input.note ?? ''}`)
-    const rgb = [0, 2, 4].map(offset => parseInt(digest.slice(offset, offset + 2), 16)) as [
-      number,
-      number,
-      number,
-    ]
     return {
-      image: { bytes: encodeSolidPng(192, 64, rgb), extension: 'png' },
+      image: { bytes: solidPng(192, 64, digest), extension: 'png' },
+      engine: this.engine.id,
+      durationMs: 0,
+    }
+  }
+
+  async generateShotReference(
+    input: GenerateShotReferenceInput,
+  ): Promise<GenerateShotReferenceResult> {
+    const digest = digestOf(
+      `${input.shotDescription}|${input.stylePrompt ?? ''}|${input.characterSheets.length}|${input.previousReference ? 'prev' : 'none'}`,
+    )
+    return {
+      image: { bytes: solidPng(128, 128, digest), extension: 'png' },
       engine: this.engine.id,
       durationMs: 0,
     }

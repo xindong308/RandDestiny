@@ -79,11 +79,3 @@ export function isProductionReviewed(
     generation.scriptReviewScorecard?.productionHash === productionHash(generation, assets)
   )
 }
-
-export function requireProductionReview(
-  generation: VideoGenerationEntity,
-  assets: RenderReferenceImages,
-): void {
-  if (!isProductionReviewed(generation, assets))
-    throw BusinessException.invalidState('请先在生成视频页完成当前素材、剧本和运镜的 Bot 审核')
-}

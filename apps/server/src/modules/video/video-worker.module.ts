@@ -37,8 +37,11 @@ import { ImagePadder } from './media/image-padder'
 import { VideoClipProcessor } from './clips/video-clip.processor'
 import { VideoProductViewEntity } from './entities/video-product-view.entity'
 import { VideoReferenceImageEntity } from './entities/video-reference-image.entity'
+import { VideoShotReferenceEntity } from './entities/video-shot-reference.entity'
 import { ProductViewJobService } from './views/product-view-job.service'
 import { ProductViewProcessor } from './views/product-view.processor'
+import { ShotReferenceJobService } from './clips/shot-reference-job.service'
+import { ShotReferenceProcessor } from './clips/shot-reference.processor'
 
 @Module({
   imports: [
@@ -48,6 +51,7 @@ import { ProductViewProcessor } from './views/product-view.processor'
       VideoClipEntity,
       VideoProductViewEntity,
       VideoReferenceImageEntity,
+      VideoShotReferenceEntity,
       VideoRenderEntity,
       VideoAnalysisEntity,
       VideoPublicationEntity,
@@ -58,6 +62,7 @@ import { ProductViewProcessor } from './views/product-view.processor'
       { name: QueueName.VIDEO_STUDIO },
       { name: QueueName.VIDEO_CLIPS },
       { name: QueueName.VIDEO_PRODUCT_VIEWS },
+      { name: QueueName.VIDEO_SHOT_REFERENCE },
     ),
     AgentModule,
     ImageGenModule,
@@ -70,6 +75,8 @@ import { ProductViewProcessor } from './views/product-view.processor'
   providers: [
     ProductViewJobService,
     ProductViewProcessor,
+    ShotReferenceJobService,
+    ShotReferenceProcessor,
     ClipImageFitter,
     VideoClipJobService,
     VideoClipProcessor,

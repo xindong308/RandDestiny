@@ -54,6 +54,9 @@ export interface ModelRuntime {
   /** 传模型标识时按标识取（执行中的任务沿用提交时的模型），为空时取当前默认图像模型 */
   productViewModel(modelId?: string | null): Promise<ImageModelConfig>
   currentProductViewModel(): ImageModelConfig | null
+  /** 分镜参考图的图像模型；为空时取当前默认的分镜参考图（图像）模型 */
+  shotReferenceViewModel(modelId?: string | null): Promise<ImageModelConfig>
+  currentShotReferenceViewModel(): ImageModelConfig | null
   /** 传入模型标识时取该模型；为空时取默认视频模型 */
   currentClipModel(modelId: string | null): VideoModelConfig | null
   /** 按模型标识取视频模型；视频任务轮询与重试时使用 */

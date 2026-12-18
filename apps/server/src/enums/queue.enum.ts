@@ -14,6 +14,8 @@ export const QueueName = {
   VIDEO_REVIEW: 'video-review',
   /** 角色设定图：本机 Agent 生图耗时长，单并发执行 */
   VIDEO_PRODUCT_VIEWS: 'video-product-views',
+  /** 分镜参考图：逐镜头生成各镜头的首帧/参考图，单并发执行 */
+  VIDEO_SHOT_REFERENCE: 'video-shot-reference',
 } as const
 export type QueueName = (typeof QueueName)[keyof typeof QueueName]
 
@@ -22,6 +24,8 @@ export const JobName = {
   STUDIO_RENDER: 'studio-render',
   /** Agent 生成角色设定图 */
   PRODUCT_VIEWS_GENERATE: 'product-views-generate',
+  /** 图像模型生成分镜参考图 */
+  SHOT_REFERENCE_GENERATE: 'shot-reference-generate',
   /** bot 校验视频脚本 */
   STUDIO_SCRIPT_REVIEW: 'studio-script-review',
   ANALYSIS_RUN: 'analysis-run',

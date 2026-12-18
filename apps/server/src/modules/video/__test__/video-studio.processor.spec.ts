@@ -145,6 +145,7 @@ describe('VideoStudioProcessor', () => {
       clipJobs as never,
       productViews as never,
       referenceImages as never,
+      { succeededShotReferences: jest.fn() } as never,
     )
     return new VideoStudioProcessor(jobService)
   }
@@ -422,18 +423,21 @@ describe('VideoStudioProcessor', () => {
   })
 
   describe('渲染', () => {
-    it('审核后在排队期间更换参考图，worker 在付费执行之前再次拦截', async () => {
+    it('审核后在排队期间更换参考图不再被拦截，worker 直接生成镜头', async () => {
       const row = generations.seed(rendering())
       referenceImages.loadForRender.mockResolvedValueOnce({
         references: [{ key: 'replacement.png', extension: 'png', sha256: sha256(PNG_BYTES) }],
       })
-      await expect(
-        processor.process(
-          job(JobName.STUDIO_RENDER, { generationId: row.id, attempt: 2, operation: 'clips' }),
-        ),
-      ).rejects.toThrow('Bot 审核')
-      expect(clipJobs.generate).not.toHaveBeenCalled()
-      expect(row).toMatchObject({ status: VideoGenerationStatus.FAILED, failedStage: 'video' })
+      clipJobs.generate.mockResolvedValueOnce([
+        { shotIndex: 0, clipId: 'clip-1', video: Buffer.from('clip'), hasAudio: false },
+      ])
+      await processor.process(
+        job(JobName.STUDIO_RENDER, { generationId: row.id, attempt: 2, operation: 'clips' }),
+      )
+      expect(clipJobs.generate).toHaveBeenCalled()
+      expect(generations.rows.get(row.id)).toMatchObject({
+        status: VideoGenerationStatus.CLIPS_READY,
+      })
       expect(renders.rows.size).toBe(0)
     })
 

@@ -108,6 +108,21 @@ export class LocalStorageAdapter implements StoragePort {
     }
   }
 
+  async delete(key: string): Promise<boolean> {
+    const filePath = this.resolveKey(key)
+    try {
+      await rm(filePath, { force: true })
+      return true
+    } catch (error) {
+      throw new IntegrationError(
+        CAPABILITY,
+        `删除本地存储失败（${key}）：${errorMessage(error)}`,
+        true,
+        { cause: error },
+      )
+    }
+  }
+
   async getStream(key: string, range?: StorageByteRange): Promise<Readable | null> {
     const filePath = this.resolveKey(key)
     let handle: FileHandle

@@ -32,6 +32,7 @@ const updateInput: UpdateModelSettingsRequest = {
     'video-analysis': null,
     'product-views': null,
     'clip-generation': null,
+    'shot-reference-image': null,
     clipResolution: '720P',
   },
   version: 0,

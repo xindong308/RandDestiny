@@ -1,6 +1,6 @@
 /**
  * @file 模型设置仓储测试
- * @description 验证首次读取播种空配置（幂等）、按模型拆分密钥的带版本保存、版本不一致返回 409，以及 payload 损坏或仍是旧结构时回退空配置；使用内存仓储替代数据库。
+ * @description 验证首次读取播种空配置（幂等）、按模型拆分密钥的带版本保存、版本不一致返回 409，旧快照缺失新增默认环节时补全默认值而非回退，以及 payload 损坏或仍是旧结构时回退空配置；使用内存仓储替代数据库。
  */
 import { ErrorCode, MODEL_SETTINGS_ID, type UpdateModelSettingsRequest } from '@knowframe/shared'
 import { AppSettingsEntity } from '../entities/app-settings.entity'
@@ -24,6 +24,7 @@ const updateInput: UpdateModelSettingsRequest = {
     'video-analysis': null,
     'product-views': null,
     'clip-generation': null,
+    'shot-reference-image': null,
     clipResolution: '720P',
   },
   version: 0,
@@ -69,6 +70,41 @@ describe('ModelSettingsRepository', () => {
       status: 409,
     })
     expect(rows.rows.get(MODEL_SETTINGS_ID)).toMatchObject({ version: 1 })
+  })
+
+  it('旧快照缺失新增默认环节时补全默认值而非回退空配置', async () => {
+    rows.seed({
+      id: MODEL_SETTINGS_ID,
+      payload: {
+        models: [
+          {
+            id: 'gpt-4o-mini',
+            label: 'GPT-4o mini',
+            kind: 'llm',
+            model: 'gpt-4o-mini',
+            apiFormat: 'openai-chat-completions',
+            endpoint: 'https://api.openai.com/v1/chat/completions',
+            endpointMode: 'full',
+          },
+        ],
+        defaults: {
+          'video-script': 'gpt-4o-mini',
+          'video-analysis': null,
+          'product-views': null,
+          'clip-generation': null,
+          clipResolution: '720P',
+        },
+      } as never,
+      version: 3,
+    })
+    const record = await repository.load()
+    expect(record.settings.models.map(model => model.id)).toEqual(['gpt-4o-mini'])
+    expect(record.settings.defaults).toMatchObject({
+      'video-script': 'gpt-4o-mini',
+      'shot-reference-image': null,
+      clipResolution: '720P',
+    })
+    expect(record).toMatchObject({ version: 3 })
   })
 
   it('payload 损坏或仍是旧结构时回退空配置并保留版本', async () => {

@@ -1,6 +1,6 @@
 /**
  * @file 镜头参考图比例适配
- * @description 提交镜头生成前检查角色设定图、参考图与首帧图的宽高比：HappyWan 只接受 0.4～2.5 之间的图片（设定图常常更宽），超出时居中补白边成新图存到 video-studio/clip-inputs/<生成任务 id>/<原图哈希>，快照改用新图。新图按原图哈希缓存，重试与恢复复用同一张，镜头请求哈希保持不变，不会因此重复付费。尺寸无法识别的图片原样使用。
+ * @description 提交镜头生成前检查角色设定图、参考图、首帧图与分镜参考图的宽高比：HappyWan 只接受 0.4～2.5 之间的图片（设定图常常更宽），超出时居中补白边成新图存到 video-studio/clip-inputs/<生成任务 id>/<原图哈希>，快照改用新图。新图按原图哈希缓存，重试与恢复复用同一张，镜头请求哈希保持不变，不会因此重复付费。尺寸无法识别的图片原样使用。
  */
 import { Inject, Injectable } from '@nestjs/common'
 import { STORAGE_PORT, type StoragePort } from '@integrations/storage/storage.port'
@@ -44,10 +44,15 @@ export class ClipImageFitter {
     for (const [name, ref] of Object.entries(assets.characterViews)) {
       characterViews[name] = await this.fit(generationId, ref)
     }
+    const shotReferences: Record<number, ClipImageRef> = {}
+    for (const [index, ref] of Object.entries(assets.shotReferences ?? {})) {
+      shotReferences[Number(index)] = await this.fit(generationId, ref)
+    }
     return {
       characterViews,
       references,
       ...(assets.firstFrame ? { firstFrame: await this.fit(generationId, assets.firstFrame) } : {}),
+      ...(Object.keys(shotReferences).length ? { shotReferences } : {}),
     }
   }
 

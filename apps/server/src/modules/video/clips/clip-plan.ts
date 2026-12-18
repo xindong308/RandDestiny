@@ -1,6 +1,6 @@
 /**
  * @file 镜头素材生成计划
- * @description 纯函数：按任务选择的生成方式把脚本映射为 HappyWan 的生成段（逐镜头：每个镜头一段；整段：所有镜头写成时间轴提示词一次生成，记为 WHOLE_VIDEO_SHOT_INDEX），并按引导方式给每段配图——第一段在首帧模式下只带首帧图（图生视频），参考图模式下带 [首帧图?, 角色设定图…, 参考图…]；其余段带 [角色设定图…, 参考图…]（参考图生视频）。逐镜头模式按镜头的出场角色取对应设定图，出场角色缺失或未标注时带全部角色设定图；整段模式带全部角色设定图。用到参考图时在提示词开头说明 图1、图2… 各自的用途，编号与图片顺序一致（设定图只用于确定角色长相与服装，明确要求不要复刻其排版与背景）。字幕不参与素材缓存，超长镜头在提交付费请求前拒绝。开启原生声音时每段带 audio 并在提示词末尾要求与画面匹配的环境声、动作声（不要旁白与背景音乐），关闭时不写任何声音描述。字幕是否烧录只影响合成，不进入提示词与素材哈希，切换字幕开关时素材全部复用；画面中不要出现文字由脚本的负面提示词约束。
+ * @description 纯函数：按任务选择的生成方式把脚本映射为 HappyWan 的生成段（逐镜头：每个镜头一段；整段：所有镜头写成时间轴提示词一次生成，记为 WHOLE_VIDEO_SHOT_INDEX），并按引导方式给每段配图——第一段在首帧模式下只带首帧图（图生视频），参考图模式下带 [首帧图?, 角色设定图…, 参考图…]；其余段带 [角色设定图…, 参考图…]（参考图生视频）；逐镜头模式下镜头已有分镜参考图时，它优先作为该段首帧（任务级首帧/参考图不参与该段）。逐镜头模式按镜头的出场角色取对应设定图，出场角色缺失或未标注时带全部角色设定图；整段模式带全部角色设定图。用到参考图时在提示词开头说明 图1、图2… 各自的用途，编号与图片顺序一致（设定图只用于确定角色长相与服装，明确要求不要复刻其排版与背景）。字幕不参与素材缓存，超长镜头在提交付费请求前拒绝。开启原生声音时每段带 audio 并在提示词末尾要求与画面匹配的环境声、动作声（不要旁白与背景音乐），关闭时不写任何声音描述。字幕是否烧录只影响合成，不进入提示词与素材哈希，切换字幕开关时素材全部复用；画面中不要出现文字由脚本的负面提示词约束。
  */
 import {
   VideoClipGuideMode,
@@ -34,6 +34,8 @@ export interface ClipPlanAssets {
   /** 人工上传的参考图，按上传时间正序 */
   references: ClipImageRef[]
   firstFrame?: ClipImageRef
+  /** 逐镜头分镜参考图（键为镜头下标）；该镜头有参考图时作为该段首帧，优先于任务级首帧/参考图 */
+  shotReferences?: Record<number, ClipImageRef>
 }
 
 export interface ClipPlanInput {
@@ -181,8 +183,17 @@ export function planClipInputs(input: ClipPlanInput): PlannedClip[] {
   return segments.map((segment, index) => {
     const shot = input.splitMode === VideoClipSplitMode.SINGLE ? undefined : input.shots[index]
     const characters = characterRefsOfSegment(shot)
+    // 逐镜头模式：该镜头已有分镜参考图时作为该段首帧（图生视频），优先于任务级首帧与参考图
+    const shotReference = shot ? assets?.shotReferences?.[index] : undefined
     let clipInput: VideoGenInput
-    if (index === 0 && assets?.firstFrame && input.guideMode === VideoClipGuideMode.FIRST_FRAME) {
+    if (shotReference) {
+      clipInput = {
+        ...base,
+        description: segment.body,
+        durationSec: segment.durationSec,
+        firstFrame: shotReference,
+      }
+    } else if (index === 0 && assets?.firstFrame && input.guideMode === VideoClipGuideMode.FIRST_FRAME) {
       clipInput = {
         ...base,
         description: segment.body,

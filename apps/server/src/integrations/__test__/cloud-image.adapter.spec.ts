@@ -39,6 +39,12 @@ const runtimeOf = (
       return found
     },
     currentProductViewModel: () => defaultConfig,
+    shotReferenceViewModel: async modelId => {
+      const found = modelId ? byId.get(modelId) : defaultConfig
+      if (!found) throw new Error('提交时的图像模型已被删除，请重新选择模型')
+      return found
+    },
+    currentShotReferenceViewModel: () => defaultConfig,
     currentClipModel: () => null,
     currentVideoModel: () => null,
   }

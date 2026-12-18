@@ -20,16 +20,16 @@
 | `studio/video-upload.ts`、`studio/video-studio.jobs.ts`、`studio/video-studio.processor.ts` | 视频上传的 multer 配置与检查（文件头识别、流式 sha256）；队列任务数据、确定性 jobId 与步骤状态映射；`video-studio` 队列处理器（并发 1，只在 `video-worker.module.ts` 注册） |
 | `views/` | 角色设定图：查询、生成 / 重新生成、人工上传替换、切换历史版本、确认，以及渲染读取已确认的设定图；含 jobId、存储 key、映射与处理器（并发 1） |
 | `references/` | 首帧图（每个任务一张，再次上传替换）与参考图（最多 6 张）的上传、查询、删除与读取；删除只删记录，存储中的图片保留供已提交镜头的请求快照恢复 |
-| `clips/` | 镜头素材：生成计划（`clip-plan`：逐镜头 / 整段两种生成方式，参考图 / 首帧两种引导方式）、查询与复用、执行服务（`video-clips` 队列，提交前持久化为 `submitting`，付费提交不自动重试）、配图补边（`clip-image-fitter`）与只读控制器 |
+| `clips/` | 镜头素材：生成计划（`clip-plan`：逐镜头 / 整段两种生成方式，参考图 / 首帧两种引导方式）、查询与复用、执行服务（`video-clips` 队列，提交前持久化为 `submitting`，付费提交不自动重试）、配图补边（`clip-image-fitter`）、逐镜头分镜参考图（上传 / 删除 / AI 生成与渲染读取）与只读控制器 |
 | `compose/` | 成片合成器（`CLIP_COMPOSER`）：把镜头素材按时间轴裁切、缩放补边、拼接并按 `captionsEnabled` 叠加字幕，保留素材原生声音或输出静音；`compose-plan` 生成 ffmpeg 参数数组；占位合成器只用于单元测试 |
 | `media/` | 媒体工具：ffmpeg / ffprobe 的数组参数调用（`process.util`）、字幕折行与中文字体查找（`ffmpeg-plan`）、配图补白边（`image-padder`）与统一的渲染错误类型 |
 | `publish/` | 发布登记与数据：登记、列表与排序、汇总、详情、单条趋势、人工填报；`publication-metrics` 负责互动率与汇总的纯函数计算 |
 | `analysis/` | 视频分析：上传与按链接创建、ffprobe / 抽帧参数与时间点、抽帧器、提示词与规范化、校验材料、服务、执行服务、校验服务、处理器与控制器 |
 | `review/` | `video-review` 队列：任务数据与 jobId、处理器（并发 2，分派脚本校验与分析校验） |
 | `settings/` | 模型设置：`app_settings` 的读写（密钥只回传掩码、`version` 乐观锁）、分层运行时解析（数据库 → 环境变量 → 默认，带 1 秒缓存与保存即时失效）、镜头模型目录校验与连通性测试 |
-| `entities/` | `video_generations`、`video_clips`、`video_product_views`、`video_reference_images`、`video_renders`、`video_ratings`、`video_analyses`、`video_publications`、`video_publication_snapshots`、`app_settings` |
+| `entities/` | `video_generations`、`video_clips`、`video_product_views`、`video_reference_images`、`video_shot_references`、`video_renders`、`video_ratings`、`video_analyses`、`video_publications`、`video_publication_snapshots`、`app_settings` |
 | `video.events.ts` | 对外发布的领域事件：`video.script.settled`（`{ generationId, error }`），脚本落定或彻底失败时在 worker 进程内发布 |
-| `video-worker.module.ts` | 注册 5 个队列的处理器；只被 worker 进程（或 `API_RUN_WORKERS=true` 的 API 进程）引入 |
+| `video-worker.module.ts` | 注册 6 个队列的处理器；只被 worker 进程（或 `API_RUN_WORKERS=true` 的 API 进程）引入 |
 
 ## 视频工作室
 
@@ -62,6 +62,11 @@
 | `POST /video-generations/:id/reference-images` | multipart 上传图片（`image`）与 `role`（`first_frame` / `reference`），返回 201；首帧图替换已有的一张，参考图最多 6 张 |
 | `DELETE /video-generations/:id/reference-images/:imageId` | 删除一张首帧图或参考图（只删记录，存储中的图片保留） |
 | `GET /video-generations/:id/reference-images/:imageId/image` | 读取一张首帧图或参考图 |
+| `GET /video-generations/:id/shot-references` | 逐镜头分镜参考图列表（只返回已有记录的镜头） |
+| `POST /video-generations/:id/shot-references/:shotIndex/image` | multipart 上传图片（`image`）作为该镜头的参考图/首帧，覆盖同一镜头已有记录；整段生成不可用，返回 400 |
+| `POST /video-generations/:id/shot-references/:shotIndex/generate` | 用图像模型生成该镜头的参考图/首帧（异步，轮询列表状态）；整段生成不可用，返回 400 |
+| `GET /video-generations/:id/shot-references/:shotIndex/image` | 读取该镜头的参考图/首帧（签名跳转或流式返回） |
+| `DELETE /video-generations/:id/shot-references/:shotIndex` | 删除该镜头的参考图/首帧（同时删除存储中的图片） |
 | `GET /video-renders` | 成片列表（分页），附评分次数与最近评分时间 |
 | `POST /video-renders` | multipart 上传成片（MP4/MOV/WebM，写入系统临时目录，请求结束后删除）；已上传过相同内容时返回已有成片且 `created=false` |
 | `GET /video-renders/:id/media` | 播放成片：签名跳转或流式返回，支持单段 Range（200 完整、206 部分、416 无法满足） |
@@ -78,7 +83,7 @@
 | `POST /model-settings/test` | 用请求体中的 API 格式、请求地址与地址模式探测连通性（OpenAI 系与 DashScope 图像打 `/models`、DashScope 视频查任务接口，8 秒超时），返回 `{ ok, latencyMs, message }`；不写库，密钥留空且提供 `modelId` 时沿用该条目的已保存密钥 |
 | `POST /model-settings/available-models` | 拉取厂商可用模型列表，返回 `{ models, message }`；失败返回空列表与原因，不写库，同样支持留空密钥沿用已保存值 |
 
-模型配置只来自数据库中的用户设置，不再从环境变量或内置模型回退，也没有单独的厂商连接实体。首次读取时若 `app_settings` 为空，只播种空模型列表与未配置的默认值（`version = 0` 表示从未保存过）。`GET /video-studio/meta` 的 `models` 字段返回四个环节的默认模型、视频模型目录与 `configured` 标记，前端据此渲染选项；未配置时提交任务返回 `MODEL_NOT_CONFIGURED`。升级前的「厂商连接 + 模型」由迁移 `UnifyModelEndpoints1798600000000` 转换为逐模型条目，模型沿用连接上的地址与密钥。
+模型配置只来自数据库中的用户设置，不再从环境变量或内置模型回退，也没有单独的厂商连接实体。首次读取时若 `app_settings` 为空，只播种空模型列表与未配置的默认值（`version = 0` 表示从未保存过）。`GET /video-studio/meta` 的 `models` 字段返回五个环节的默认模型、视频模型目录与 `configured` 标记，前端据此渲染选项；未配置时提交任务返回 `MODEL_NOT_CONFIGURED`。升级前的「厂商连接 + 模型」由迁移 `UnifyModelEndpoints1798600000000` 转换为逐模型条目，模型沿用连接上的地址与密钥。
 
 ### 状态流转
 
@@ -108,11 +113,12 @@ pending → scripting → scripted → rendering → clips_ready → composing �
 | `video-studio` | `studio-script` | `<generationId>-script-<attempt>` | 1 | `attempts = 1` |
 | `video-clips` | `studio-render`（`operation` 区分镜头生成与合成） | `<generationId>-render-<attempt>` / `<generationId>-compose-<attempt>` | 1 | `attempts = 1` |
 | `video-product-views` | `product-views-generate` | `<generationId>-views-<round>` | 1 | `attempts = 1` |
+| `video-shot-reference` | `shot-reference-generate` | `<generationId>-shotref-<shotIndex>-<round>` | 1 | `attempts = 1` |
 | `video-analysis` | `analysis-run` | `<analysisId>-run-<attempt>` | 1 | `attempts = 1` |
 | `video-review` | `studio-script-review`、`analysis-review` | `<generationId>-script-review-<reviewAttempt>` / `<analysisId>-review-<reviewAttempt>` | 2 | `attempts = 2` |
 
 - 脚本任务可附 `revisionNote` 或 `revision`；渲染任务可附 `operation`。脚本修改在提交时已写入生成任务，不放进任务数据。
-- 脚本、镜头与设定图耗时长、成本高，失败后由用户决定是否重新提交；投递失败时直接把记录标记为 `failed`。
+- 脚本、镜头、设定图与分镜参考图耗时长、成本高，失败后由用户决定是否重新提交；投递失败时直接把记录标记为 `failed`。
 - bot 校验在外部服务中执行，单独排队，避免与耗时的脚本、生图和渲染互相阻塞。
 
 ### 角色设定图
@@ -123,6 +129,13 @@ pending → scripting → scripted → rendering → clips_ready → composing �
 - 确认时把每个角色当前选用复制到 `product_views_confirmed_ids`；换一张设定图就自动退回未确认。未确认时提交镜头生成返回 409 `PRODUCT_VIEWS_NOT_CONFIRMED`。「已有图」与确认判定都以「选用记录存在且生成成功」为准，选用指向的记录缺失或未成功时按缺图处理；重写脚本后不在角色列表中的旧角色不再展示、不写入选用。
 - 镜头生成使用已确认的设定图：逐镜头模式按 `shots[].characterNames` 取该镜头出场角色的设定图，出场未标注时带全部角色；整段模式带全部角色。
 - 排队或执行中的设定图若所属任务已不在队列中（例如 worker 重启），对外显示为已中断的失败，可重新生成。
+
+### 分镜参考图
+
+- 逐镜头拆分生成时，每个分镜可以准备一张参考图/首帧（合一），作为该镜头的画面起点；整段一次生成不提供。
+- 来源两种：手工上传（`POST /video-generations/:id/shot-references/:shotIndex/image`）或图像模型生成（`POST /video-generations/:id/shot-references/:shotIndex/generate`，按提交时的分镜参考图图像模型执行）。生成输入包括该分镜的剧本画面与字幕、出场角色已确认设定图、上一分镜已生成的参考图，以及任务 `videoPrompt` 的画面风格。
+- 同一镜头只有一条记录，上传与 AI 生成都会覆盖，不保留历史；`round` 是版本号，`jobId = <generationId>-shotref-<shotIndex>-<round>`，防止并发覆盖与旧任务回写。删除会同时删除记录与存储图片，是不可恢复操作。
+- 渲染时 `clip-plan` 把每个已生成成功的镜头参考图作为该镜头的首帧快照（优先于全局首帧图/参考图）。
 
 ### 脚本初审与生成前审核
 
@@ -146,6 +159,7 @@ pending → scripting → scripted → rendering → clips_ready → composing �
 | 上传的成片 | `video-studio/uploads/<sha256>.<ext>` |
 | 镜头素材 | `video-studio/clips/<generationId>/<clipId>.mp4` |
 | 补边后的镜头配图 | `video-studio/clip-inputs/<generationId>/<原图 sha256>.<ext>` |
+| 分镜参考图/首帧 | `video-studio/shots/<generationId>/<shotIndex>/reference.<ext>` |
 | 分析视频 | `video-analysis/<analysisId>/source.<ext>` |
 
 ### 配置
@@ -233,7 +247,7 @@ pending → scripting → scripted → rendering → clips_ready → composing �
 ## 依赖
 
 - 业务模块：无。视频模块不 import 其他业务模块，只依赖自己的实体、接入层接口与 `packages/shared` 中的 schema。
-- 接入能力：`agent`（写脚本、分析视频）、`image-gen`（生成角色设定图）、`reviewer`（脚本校验与分析校验）、`video-gen`（云端视频镜头生成）、`storage`（全部媒体读写）、`video-download`（按链接下载待分析的视频）。
+- 接入能力：`agent`（写脚本、分析视频）、`image-gen`（生成角色设定图与分镜参考图）、`reviewer`（脚本校验与分析校验）、`video-gen`（云端视频镜头生成）、`storage`（全部媒体读写）、`video-download`（按链接下载待分析的视频）。
 
 ## 云端镜头素材
 

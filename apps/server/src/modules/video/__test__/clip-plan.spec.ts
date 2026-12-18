@@ -68,6 +68,33 @@ describe('planClipInputs 逐镜头', () => {
     expect(planned[1]?.input.durationSec).toBe(3)
   })
 
+  it('逐镜头模式：镜头有分镜参考图时作为该段首帧，优先于任务级首帧/参考图；整段模式不受影响', () => {
+    const shotRefs = refOf('shot-ref')
+    const planned = planClipInputs({
+      ...base,
+      guideMode: VideoClipGuideMode.FIRST_FRAME,
+      assets: { ...assets, shotReferences: { 0: shotRefs } },
+    })
+    expect(planned[0]?.input).toMatchObject({ firstFrame: shotRefs })
+    expect(planned[0]?.input).not.toHaveProperty('references')
+    expect(planned[0]?.input.description).toBe('特写\n写实')
+    // 没有分镜参考图的镜头仍按原规则配图（首帧模式其余段带参考图）
+    expect(planned[1]?.input.references).toEqual([chenView, ...assets.references])
+
+    const whole = planClipInputs({
+      ...base,
+      splitMode: VideoClipSplitMode.SINGLE,
+      assets: { ...assets, shotReferences: { 0: shotRefs } },
+    })
+    expect(whole[0]?.input).not.toHaveProperty('firstFrame')
+    expect(whole[0]?.input.references).toEqual([
+      assets.firstFrame,
+      linView,
+      chenView,
+      ...assets.references,
+    ])
+  })
+
   it('出场角色未标注的镜头带全部角色设定图；标注的角色没有设定图时跳过该名', () => {
     const unlabeled = planClipInputs({
       ...base,

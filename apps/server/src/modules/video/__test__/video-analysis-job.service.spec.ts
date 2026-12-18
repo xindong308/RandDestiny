@@ -161,6 +161,7 @@ describe('视频分析执行与校验', () => {
       putFile: jest.fn(),
       stat: jest.fn(),
       getStream: jest.fn(),
+      delete: async (key: string) => storage.delete(key),
     }
     processorWith = port =>
       new VideoAnalysisProcessor(

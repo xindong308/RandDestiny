@@ -144,7 +144,7 @@ function toStoredModel(
   return { ...(catalog as ModelCatalogEntry), apiKey }
 }
 
-/** 去掉服务端密钥后再交给共享 schema 校验 */
+/** 去掉服务端密钥后再交给共享 schema 校验；旧快照缺失的默认环节用默认配置补齐，避免因新增环节导致整行回退空配置 */
 function normalizePayload(payload: unknown): unknown {
   if (!isRecord(payload)) return null
   const rawModels = Array.isArray(payload.models) ? payload.models : []
@@ -153,7 +153,10 @@ function normalizePayload(payload: unknown): unknown {
     const { apiKey: _apiKey, ...rest } = model
     return [rest]
   })
-  return { models, defaults: payload.defaults }
+  const defaults = isRecord(payload.defaults)
+    ? { ...defaultModelSettings().defaults, ...payload.defaults }
+    : defaultModelSettings().defaults
+  return { models, defaults }
 }
 
 /** 读取每个条目保存的明文密钥；只保留字符串且有内容的值 */
